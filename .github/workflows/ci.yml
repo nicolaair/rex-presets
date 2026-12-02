@@ -10,6 +10,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # mise builds Lua 5.1 from source, and its Makefile links readline, which the runner image
+      # does not ship headers for.
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libreadline-dev
       # Tool versions and tasks come from mise.toml, the same as on a developer machine.
       - uses: jdx/mise-action@v5
       - run: mise run setup
