@@ -45,6 +45,17 @@ describe("tracker", function()
     assert.is_false(st.entries["b2#"].seen)
   end)
 
+  it("keeps a report without active-window information unseen in the focus session", function()
+    tracker.on_active_window(st, "s1", {})
+    assert.is_true(tracker.on_status(st, {
+      session_id = "s1",
+      block_id = "b1",
+      state = "done",
+    }))
+    assert.is_false(st.entries["b1#"].seen)
+    assert.same({ b1 = true }, tracker.unseen_blocks(st))
+  end)
+
   it("keeps identical reports seen and re-arms when their time or state changes", function()
     report("b1")
     tracker.on_active_window(st, "s1", { "b1" })

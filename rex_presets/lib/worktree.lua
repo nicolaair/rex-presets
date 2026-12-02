@@ -77,6 +77,10 @@ function M.parse_porcelain(text)
         entry.bare = true
       elseif line == "detached" then
         entry.detached = true
+      elseif line == "prunable" or line:match("^prunable ") then
+        entry.prunable = true
+      elseif line == "locked" or line:match("^locked ") then
+        entry.locked = true
       else
         entry.branch = entry.branch or line:match("^branch refs/heads/(.+)$")
       end
@@ -88,6 +92,9 @@ end
 function M.find(list, branch)
   for _, entry in ipairs(list) do
     if entry.branch and entry.branch == branch then
+      if entry.prunable then
+        return nil, "worktree for " .. branch .. " is missing on disk; run git worktree prune"
+      end
       return entry.path
     end
   end
@@ -103,6 +110,17 @@ local function exec(git, cwd, args, timeout)
     "cannot run " .. git .. ": " .. (err or "unknown error") .. "; set opts.git to the git binary"
 end
 
+local function probe_error(result, command)
+  if result.timed_out then
+    return ("git %s timed out after %s s"):format(command, fast_timeout)
+  end
+  local stderr = M.trim(result.stderr)
+  if stderr ~= "" then
+    return stderr
+  end
+  return "git " .. command .. " failed"
+end
+
 function M.locate(git, cwd)
   local result, err = exec(git, cwd, {
     "rev-parse",
@@ -114,7 +132,10 @@ function M.locate(git, cwd)
     return nil, err
   end
   if not result.ok or result.timed_out then
-    return nil, cwd .. " is not inside a git work tree"
+    if not result.timed_out and result.stderr:find("not a git repository", 1, true) then
+      return nil, cwd .. " is not inside a git work tree"
+    end
+    return nil, probe_error(result, "rev-parse")
   end
   local toplevel, common_dir = result.stdout:match("^([^\r\n]+)\r?\n([^\r\n]+)\r?\n?$")
   local root = common_dir and M.repo_root(common_dir)
@@ -127,22 +148,11 @@ end
 function M.check_branch(git, cwd, branch)
   if branch ~= "" and branch:sub(1, 1) ~= "-" then
     local result = exec(git, cwd, { "check-ref-format", "--branch", branch })
-    if result and result.ok and not result.timed_out then
+    if result and result.ok and not result.timed_out and M.trim(result.stdout) == branch then
       return true
     end
   end
   return nil, "invalid branch name: " .. branch
-end
-
-local function probe_error(result, command)
-  if result.timed_out then
-    return ("git %s timed out after %s s"):format(command, fast_timeout)
-  end
-  local stderr = M.trim(result.stderr)
-  if stderr ~= "" then
-    return stderr
-  end
-  return "git " .. command .. " failed"
 end
 
 function M.ensure(git, info, branch, template, timeout)
@@ -154,7 +164,10 @@ function M.ensure(git, info, branch, template, timeout)
   if not listed.ok or listed.timed_out then
     return nil, probe_error(listed, "worktree list")
   end
-  local path = M.find(M.parse_porcelain(listed.stdout), branch)
+  local path, find_err = M.find(M.parse_porcelain(listed.stdout), branch)
+  if find_err then
+    return nil, find_err
+  end
   if path then
     return { path = path, branch = branch, created = false }
   end
@@ -165,10 +178,10 @@ function M.ensure(git, info, branch, template, timeout)
   if not local_ref then
     return nil, local_err
   end
-  if local_ref.timed_out then
+  if local_ref.timed_out or (local_ref.code ~= 0 and local_ref.code ~= 1) then
     return nil, probe_error(local_ref, "show-ref")
   end
-  local existing = local_ref.ok
+  local existing = local_ref.code == 0
   if not existing then
     local remote, remote_err = exec(git, cwd, {
       "for-each-ref",
