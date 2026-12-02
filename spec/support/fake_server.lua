@@ -19,6 +19,16 @@ local function find_block(session, block_id)
   end
 end
 
+function M.set_status(model, block_id, records)
+  for _, session in ipairs(model.sessions) do
+    local block = find_block(session, block_id)
+    if block then
+      block.records = records
+      return
+    end
+  end
+end
+
 function M.window_ids(model, session_id)
   local session = find(model.sessions, "session_id", session_id)
   if not session then

@@ -1,0 +1,80 @@
+#!/bin/sh
+set -eu
+
+os=$(uname -s)
+case "$os" in
+  Darwin|Linux) ;;
+  *)
+    printf 'rex-presets-tracker: unsupported on %s; alt+cmd+. works without the tracker\n' "$os" >&2
+    exit 1
+    ;;
+esac
+
+if [ "$#" -ne 0 ]; then
+  printf 'rex-presets-tracker: this wrapper takes no arguments\n' >&2
+  exit 1
+fi
+
+# A unix:// socket forwarded over ssh is indistinguishable from a local server socket.
+if [ "${REX_SERVER+x}" = x ]; then
+  case "$REX_SERVER" in
+    unix://*|/*) ;;
+    *)
+      printf "rex-presets-tracker: REX_SERVER=%s is not a local socket; run the tracker on the server's host as the server's user\n" "$REX_SERVER" >&2
+      exit 1
+      ;;
+  esac
+fi
+
+self=$(readlink -f "$0")
+prefix=$(cd "${self%/*}/.." && pwd -P)
+root=$prefix
+script=rex_presets/scripts/attention_tracker.lua
+if [ -f "$prefix/share/rex-presets/$script" ]; then
+  root=$prefix/share/rex-presets
+fi
+
+find_rex() {
+  if [ -n "${REX_BIN:-}" ] && command -v "$REX_BIN"; then
+    return
+  fi
+  if command -v rex; then
+    return
+  fi
+  case "$os" in
+    Darwin)
+      set -- "${HOME:-}/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+      ;;
+    Linux)
+      set -- "${HOME:-}/.local/bin/rex" /usr/local/bin/rex /usr/bin/rex
+      ;;
+  esac
+  for candidate do
+    if [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return
+    fi
+  done
+  return 1
+}
+
+once=${REX_PRESETS_TRACKER_ONCE:-0}
+if ! rex=$(find_rex); then
+  printf 'rex-presets-tracker: rex CLI not found; set REX_BIN\n' >&2
+  if [ "$once" != 1 ]; then
+    sleep 60
+  fi
+  exit 1
+fi
+
+dir=${REX_PRESETS_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/rex-presets}
+mkdir -p "$dir"
+set -- do --autostart=false "$root/$script" --all "root=$root" "state_dir=$dir"
+if [ "$once" = 1 ]; then
+  exec "$rex" "$@"
+fi
+
+while :; do
+  "$rex" "$@" || true
+  sleep 15
+done
