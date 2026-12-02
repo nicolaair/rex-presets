@@ -1,0 +1,13 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- `tab_after_current` opens a shell tab after the current one, in the current pane's directory.
+- `attention_next` jumps to the next pane that needs attention, unseen panes first with the optional tracker.
+- `agent_worktree` opens a Git worktree in a new tab and runs the selected agent in its shell.

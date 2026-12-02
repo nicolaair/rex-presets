@@ -1,51 +1,85 @@
 # rex-presets
 
-`rex-presets` provides reusable Lua presets for the Rex terminal multiplexer. Enable the presets you want from `~/.config/rex/init.lua`.
+Presets for [Rex](https://www.superlogical.com/rex) by Superlogical: actions and keys for the Rex apps, run by the Rex server. They open a tab after the current one, jump to the pane that needs attention, and start an agent in a new Git worktree.
+
+Rex is in beta. This repository has no Rex code; you need your own Rex install.
+
+## Requirements
+
+- Rex `0.1.0-preview.25` or newer. The Rex server loads `init.lua` and runs the presets. Install `rex-presets` and run the tracker on the server host, as the server's user.
+- A macOS or Linux server. The keys work in the Rex apps connected to it. Only a macOS server with the Mac app is tested live.
+- Windows is not supported yet; support may come later. On a Windows server each preset logs a warning and registers nothing.
+- `agent_worktree` needs Git 2.31 or newer. Its prompts need a Rex app that can show them; otherwise [pass the arguments](#agent-in-a-git-worktree).
+
+## Install
+
+With Homebrew, run `brew install nicolaair/tap/rex-presets` (if asked, trust the tap with `brew trust --tap nicolaair/tap`). Copy the `package.path` line from `brew info rex-presets` into `init.lua`. From a clone, add `package.path = "/path/to/rex-presets/?.lua;" .. package.path` instead.
+
+Enable the presets you want in the server's `init.lua` (usually `~/.config/rex/init.lua`), then run `rex config reload`.
+
+```lua
+require("rex_presets.tab_after_current").setup()
+require("rex_presets.attention_next").setup()
+require("rex_presets.agent_worktree").setup()
+```
+
+Every `setup` takes `key` (a key string, or `false` for no binding) and `select_delay` (seconds to wait before the app shows the tab, default `0.15`, `0` to skip).
 
 ## New tab after current
 
-Opens a tab immediately after the current tab and inherits the working directory reported by the shell when available.
-
-Load `rex_presets.tab_after_current` to register `tab_new_after_current`. The default key is `cmd+t`. Pass `setup({ key = "<key>" })` to override it or `setup({ key = false })` to register the action without binding a key.
+`tab_after_current` binds `cmd+t` to open a shell tab after the current one, in the current pane's directory. It replaces Rex's built-in `cmd+t`; pass `key = false` to keep that.
 
 ## Next pane needing attention
 
-Cycles through panes across all sessions on the current Rex server. Blocked panes come first, followed by errors and then completed work, with the oldest status first within each group.
+`attention_next` binds `alt+cmd+.` to cycle through panes that need attention in all sessions, oldest report first within each state.
 
-Load `rex_presets.attention_next` to register `attention_next`. The default key is `alt+cmd+.`. Pass `setup({ key = "<key>" })` to override it or `setup({ key = false })` to register the action without binding a key.
+| Option | Default | Effect |
+| --- | --- | --- |
+| `states` | `{ "blocked", "error", "done" }` | States to visit, in priority order. `working` and `idle` also work. |
+| `state_dir` | `$XDG_STATE_HOME/rex-presets`, else `~/.local/state/rex-presets` | Tracker snapshot directory. No default when `HOME` is unset. |
 
-## Install with Homebrew
+### Unseen first: the tracker
+
+The optional tracker guesses from server events which tabs still show a blue dot. The key visits those panes first. If the snapshot is missing or over 90 seconds old, or no unseen pane is left, the key cycles through all attention panes. Statuses that exist when the tracker starts count as seen.
+
+- Start it with `brew services start rex-presets`, or from a clone with `bin/rex-presets-tracker` in a spare pane. Stop it with `brew services stop rex-presets` or Ctrl+C; its `rex do` child stops with it.
+- With the Rex server down, it retries every 15 seconds instead of starting the server.
+- A non-empty `REX_SERVER` must be a local socket.
+- For another snapshot directory, set `REX_PRESETS_STATE_DIR` for the tracker and the same `state_dir` for `attention_next`.
+- It finds the `rex` CLI via `REX_BIN` (an error if set but not executable), then `PATH`, then the Rex install location.
+- The Homebrew service logs to `$(brew --prefix)/var/log/rex-presets-tracker.log`. On Linux, run `loginctl enable-linger "$USER"` once to keep it after logout.
+
+## Agent in a Git worktree
+
+`agent_worktree` binds `alt+cmd+g`. From a pane in a Git worktree, it asks for a branch and an agent, creates or reuses the branch's worktree, opens a tab after the current one in it, and types the agent's command. The current pane must have reported its directory, or the action fails with "the current pane has not reported its directory".
+
+Pass `branch` and `agent` (an `id` from `agents`) to skip the prompts; an unknown `agent` is an error.
 
 ```sh
-brew install nicolaair/tap/rex-presets
+rex do agent_worktree branch=feat/x agent=codex
 ```
 
-Add this to `~/.config/rex/init.lua`:
+| Option | Default | Effect |
+| --- | --- | --- |
+| `git` | `"git"` | Git executable. Set it to an absolute path if `git` is not on the server's `PATH`. |
+| `path` | `"{parent}/{repo}.worktrees/{branch}"` | Worktree path. `{root}` is the main checkout, `{parent}` its parent, `{repo}` its name, `{branch}` the branch with `/` replaced by `-`. |
+| `git_timeout` | `15` | Seconds for `git worktree add`, up to `15`. |
+| `agents` | ids `claude`, `codex`, `shell` | List of `{ id, title, command }` with unique `id`. No or empty `command` types nothing. One entry skips the picker. |
+
+A new branch starts from the current HEAD when no local or remote branch matches. If a worktree's directory was deleted, run `git worktree prune`.
+
+## Other keys
+
+`cmd` is the same as `super`. To bind a second key, call `rex.bind` with the action name.
 
 ```lua
-for _, prefix in ipairs({ "/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew" }) do
-  local dir = prefix .. "/share/rex-presets"
-  local probe = io.open(dir .. "/rex_presets/lib/client.lua")
-  if probe then
-    probe:close()
-    package.path = dir .. "/?.lua;" .. package.path
-    break
-  end
-end
-require("rex_presets.tab_after_current").setup()
-require("rex_presets.attention_next").setup({ key = "alt+cmd+." })
+rex.bind("ctrl+shift+t", "tab_new_after_current")
 ```
 
-## Install from a clone
+## Contributing
 
-Clone `https://github.com/nicolaair/rex-presets.git` anywhere. In `~/.config/rex/init.lua`, replace the Homebrew path lookup with the absolute path to the clone and call `setup` for the presets you want.
+See [AGENTS.md](AGENTS.md). A plain `vX.Y.Z` tag publishes a release; pre-release tags do not.
 
-```lua
-package.path = "/path/to/rex-presets/?.lua;" .. package.path
-require("rex_presets.tab_after_current").setup()
-require("rex_presets.attention_next").setup()
-```
+## License
 
-## Contributing presets
-
-Put Lua 5.1 modules in `rex_presets/` and return a module table with `setup(opts)`. `setup` registers the action and its default key, accepts a key override or `false` to skip binding, and returns the module table. Call runtime Rex APIs such as `rex.call`, `rex.exec` and `rex.client.queue` inside action callbacks.
+[MIT](LICENSE)
