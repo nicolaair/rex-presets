@@ -4,7 +4,8 @@ This repository ships reusable Lua 5.1 presets for the Rex terminal multiplexer.
 
 ## Layout
 
-- `rex_presets/` contains the preset modules. Shared Rex client helpers live in `rex_presets/lib/`.
+- `rex_presets/` contains the preset modules. Keep preset logic in pure functions in `rex_presets/lib/`.
+- `spec/` contains busted specs. Shared fakes live in `spec/support/`.
 - `.github/workflows/` runs `mise run check` and updates the Homebrew tap for release tags.
 
 ## Preset contract
@@ -17,7 +18,7 @@ This repository ships reusable Lua 5.1 presets for the Rex terminal multiplexer.
 
 - Tools and tasks are in `mise.toml`. Once per clone: `mise install && mise run setup` (luacheck and busted go to `.luarocks/`).
 - `mise run check` runs what CI runs: StyLua, luacheck, actionlint and busted specs. `mise run fmt` formats.
-- `mise run rex-check` loads every preset into a scratch config with `rex config check`; it needs the `rex` CLI, not a running server. Expect one action and one binding per preset and no warnings.
+- `mise run rex-check` loads every preset into a scratch config and asserts one action and one binding per preset and zero diagnostics. The check runs with the `rex` CLI and `jq` without a running Rex server.
 
 ## Conventions
 

@@ -18,13 +18,13 @@ run = [
 
 [tasks.fmt]
 description = "Format Lua files"
-run = "stylua rex_presets"
+run = "stylua rex_presets spec"
 
 [tasks.lint]
 description = "Check formatting, lint Lua and the workflows"
 run = [
-  "stylua --check rex_presets",
-  "luacheck rex_presets",
+  "stylua --check rex_presets spec",
+  "luacheck rex_presets spec",
   "actionlint",
 ]
 
@@ -33,19 +33,34 @@ description = "Run busted specs"
 run = "if [ -d spec ]; then busted; else echo 'No specs yet.'; fi"
 
 [tasks.rex-check]
-description = "Load every preset into a scratch config with `rex config check` (needs the rex CLI)"
+description = "Verify preset registrations with the rex binary (no running server required)"
 run = '''
 #!/usr/bin/env bash
 set -euo pipefail
+if ! command -v rex >/dev/null 2>&1; then
+  echo 'Skipping rex-check: rex binary not found on PATH'
+  exit 0
+fi
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
+shopt -s nullglob
+n=0
 {
   printf 'package.path = "%s" .. package.path\n' "$PWD/?.lua;"
   for f in rex_presets/*.lua; do
     printf 'require("rex_presets.%s").setup()\n' "$(basename "$f" .lua)"
+    n=$((n + 1))
   done
 } > "$dir/init.lua"
-REX_CONFIG="$dir/init.lua" rex config check
+json="$dir/check.json"
+if ! rex config check "$dir/init.lua" --json > "$json" || ! jq -er --argjson n "$n" '
+  select((.actions | length) == $n and .bindings == $n and (.diagnostics | length) == 0)
+  | "\(.actions | length) actions, \(.bindings) bindings, \(.diagnostics | length) diagnostics"
+' "$json"; then
+  echo "Expected $n actions, $n bindings, 0 diagnostics" >&2
+  cat "$json" >&2
+  exit 1
+fi
 '''
 
 [tasks.check]
