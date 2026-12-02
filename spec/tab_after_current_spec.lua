@@ -75,4 +75,17 @@ describe("tab_new_after_current", function()
     assert.equal(1, #r.logs)
     assert.equal("warn", r.logs[1].level)
   end)
+
+  it("registers nothing and warns on a Windows server", function()
+    local lib = require("rex_presets.lib.preset")
+    local original = lib.WINDOWS
+    lib.WINDOWS = true
+    assert.equal(preset, preset.setup())
+    lib.WINDOWS = original
+    assert.same({}, r.actions)
+    assert.same({}, r.bindings)
+    assert.same({
+      { level = "warn", msg = action .. ": Windows is not supported yet" },
+    }, r.logs)
+  end)
 end)

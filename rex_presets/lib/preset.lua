@@ -6,6 +6,18 @@ function M.warn(label, msg)
   rex.log("warn", label .. ": " .. msg)
 end
 
+-- setup runs on the server host and package.config names that host's path separator, so this
+-- detects a Windows server even though the client may be elsewhere. A field so specs can override.
+M.WINDOWS = package.config:sub(1, 1) == "\\"
+
+function M.unsupported(label)
+  if M.WINDOWS then
+    M.warn(label, "Windows is not supported yet")
+    return true
+  end
+  return false
+end
+
 function M.bind(label, key, default_key, action)
   if key == false then
     return
