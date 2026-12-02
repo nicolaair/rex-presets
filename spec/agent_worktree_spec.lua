@@ -7,8 +7,8 @@ local function success(stdout)
   return { ok = true, code = 0, stdout = stdout or "", stderr = "", timed_out = false }
 end
 
-local function failure(stderr)
-  return { ok = false, code = 1, stdout = "", stderr = stderr or "", timed_out = false }
+local function failure(stderr, code)
+  return { ok = false, code = code or 1, stdout = "", stderr = stderr or "", timed_out = false }
 end
 
 describe(ACTION, function()
@@ -53,7 +53,6 @@ describe(ACTION, function()
     fake_server.install(r, model)
     git = {
       ["rev-parse"] = success("/tmp/app\n/tmp/app/.git\n"),
-      ["check-ref-format"] = success(),
       list = success("worktree /tmp/app\nbranch refs/heads/main\n"),
       ["show-ref"] = failure(),
       ["for-each-ref"] = success(),
@@ -64,7 +63,12 @@ describe(ACTION, function()
         return success()
       end
       local command = argv[2] == "worktree" and argv[3] or argv[2]
-      return assert(git[command], "unexpected command: " .. tostring(command))
+      local reply = git[command]
+      if not reply and command == "check-ref-format" then
+        -- Git prints the accepted name so the caller can detect shorthand expansions.
+        return success(argv[4] .. "\n")
+      end
+      return assert(reply, "unexpected command: " .. tostring(command))
     end)
   end)
 
@@ -137,9 +141,14 @@ describe(ACTION, function()
     assert.same({ cwd = path, initial_input = "codex\r" }, window.layout.options)
   end)
 
-  it("reuses an existing worktree without adding one", function()
+  it("reuses a locked worktree without adding one", function()
     setup()
-    git.list = success("worktree /srv/checkout/x\nbranch refs/heads/feat/x\n")
+    git.list = success([[worktree /srv/checkout/x
+HEAD 012345
+branch refs/heads/feat/x
+locked on removable storage
+
+]])
 
     local result = r:run(ACTION, ctx, { branch = "feat/x", agent = "codex" })
 
@@ -148,6 +157,22 @@ describe(ACTION, function()
     assert.equal(result.path, session.windows[2].layout.options.cwd)
     assert.equal(3, #r.execs)
     assert.same({ "git", "worktree", "list", "--porcelain" }, r.execs[3].argv)
+  end)
+
+  it("reports a prunable worktree without opening a window or adding a worktree", function()
+    setup()
+    git.list = success([[worktree /srv/checkout/x
+HEAD 012345
+branch refs/heads/feat/x
+prunable gitdir file points to non-existent location
+
+]])
+
+    assert.has_error(function()
+      r:run(ACTION, ctx, { branch = "feat/x", agent = "shell" })
+    end, "agent_worktree: worktree for feat/x is missing on disk; run git worktree prune")
+    assert.equal(3, #r.execs)
+    assert_no_window()
   end)
 
   it("uses explicit arguments without prompts, even if rex.ui is absent", function()
@@ -195,7 +220,7 @@ describe(ACTION, function()
 
   it("raises an invalid branch error before asking for the agent", function()
     setup()
-    git["check-ref-format"] = failure()
+    git["check-ref-format"] = failure("fatal: 'bad name' is not a valid branch name\n", 128)
     r:answer("input", "bad name")
 
     assert.has_error(function()
@@ -206,17 +231,28 @@ describe(ACTION, function()
     assert_no_window()
   end)
 
-  it("raises outside a Git worktree before asking any prompts", function()
-    setup()
-    git["rev-parse"] = failure()
+  local refusal = "fatal: detected dubious ownership in repository at '/tmp/app'"
+  for _, case in ipairs({
+    {
+      name = "a directory outside a Git worktree",
+      stderr = "fatal: not a git repository (or any of the parent directories): .git\n",
+      message = "/tmp/app/sub is not inside a git work tree",
+    },
+    { name = "Git's ownership refusal", stderr = refusal .. "\n", message = refusal },
+    { name = "a silent rev-parse failure", stderr = "", message = "git rev-parse failed" },
+  }) do
+    it("reports " .. case.name .. " before prompting", function()
+      setup()
+      git["rev-parse"] = failure(case.stderr, 128)
 
-    assert.has_error(function()
-      r:run(ACTION, ctx)
-    end, "agent_worktree: /tmp/app/sub is not inside a git work tree")
-    assert.same({}, r.prompts)
-    assert.equal(1, #r.execs)
-    assert_no_window()
-  end)
+      assert.has_error(function()
+        r:run(ACTION, ctx)
+      end, "agent_worktree: " .. case.message)
+      assert.same({}, r.prompts)
+      assert.equal(1, #r.execs)
+      assert_no_window()
+    end)
+  end
 
   it("raises when the pane has not reported its directory", function()
     setup()
