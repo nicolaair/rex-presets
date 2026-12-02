@@ -64,7 +64,7 @@ rex do agent_worktree branch=feat/x agent=codex
 | `git` | `"git"` | Git executable. Set it to an absolute path if `git` is not on the server's `PATH`. |
 | `path` | `"{parent}/{repo}.worktrees/{branch}"` | Worktree path. `{root}` is the main checkout, `{parent}` its parent, `{repo}` its name, `{branch}` the branch with `/` replaced by `-`. |
 | `git_timeout` | `15` | Seconds for `git worktree add`, up to `15`. |
-| `agents` | `claude`, `codex`, `shell` | List of `{ id, title, command }` with unique `id`. No or empty `command` types nothing. One entry skips the picker. |
+| `agents` | ids `claude`, `codex`, `shell` | List of `{ id, title, command }` with unique `id`. No or empty `command` types nothing. One entry skips the picker. |
 
 A new branch starts from the current HEAD when no local or remote branch matches. If a worktree's directory was deleted, run `git worktree prune`.
 
