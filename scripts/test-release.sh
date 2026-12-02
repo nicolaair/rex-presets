@@ -34,9 +34,45 @@ for version in 1.2 1.2.2; do
 done
 printf '%s\n' 'ok - missing and empty versions exit 1 with diagnostics'
 
+changelog=$(mktemp)
+trap 'rm -f "$changelog"' EXIT
+printf '%s' '## [1.2.3]
+- Previous release.
+
+## [1.2.2]
+
+- Last release.' > "$changelog"
+notes=$(scripts/release-notes.sh 1.2.2 "$changelog" && printf '.') ||
+  fail 'could not extract the last section of a changelog without a final newline'
+[ "$notes" = '- Last release.
+.' ] || fail 'expected the last release note with a final newline'
+printf '%s\n' 'ok - release notes include the last section without a final newline'
+
+version=$(scripts/release-version.sh v0.12.3) || fail 'could not validate v0.12.3'
+[ "$version" = 0.12.3 ] || fail 'expected version 0.12.3 from tag v0.12.3'
+printf '%s\n' 'ok - stable tag v0.12.3 yields version 0.12.3'
+for tag in v0.2.0-rc.1 v0.2.0+b.1 v01.2.3 v1.02.3 v1.2.03; do
+  if error=$(scripts/release-version.sh "$tag" 2>&1); then
+    fail "expected rejection of tag $tag"
+  else
+    status=$?
+  fi
+  [ "$status" -eq 1 ] || fail "expected 1 for $tag, got $status"
+  case "$error" in
+    *"$tag"*) ;;
+    *) fail "expected a diagnostic naming $tag" ;;
+  esac
+  printf 'ok - rejected tag %s\n' "$tag"
+done
+
 version=1.2.3
 sha=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 formula=$(scripts/formula.sh "$version" "$sha") || fail 'could not generate formula'
+if command -v ruby >/dev/null 2>&1; then
+  printf '%s\n' "$formula" | ruby -c || fail 'generated formula is not valid Ruby'
+else
+  printf '%s\n' 'skip - Ruby is unavailable, skipping formula syntax check'
+fi
 
 assert_formula_line() {
   printf '%s\n' "$formula" | grep -Fxq "$1" || fail "formula is missing: $1"

@@ -6,14 +6,11 @@ if [ "$#" -ne 2 ]; then
   exit 1
 fi
 
-# The release job validates SemVer and URI-encodes the tag before hashing the archive.
-encoded_version=$(printf '%s' "$1" | sed 's/+/%2B/g')
-
 cat <<EOF
 class RexPresets < Formula
   desc "Reusable Lua presets for the Rex terminal multiplexer"
   homepage "https://github.com/nicolaair/rex-presets"
-  url "https://github.com/nicolaair/rex-presets/archive/refs/tags/v${encoded_version}.tar.gz"
+  url "https://github.com/nicolaair/rex-presets/archive/refs/tags/v${1}.tar.gz"
   sha256 "$2"
   license "MIT"
 

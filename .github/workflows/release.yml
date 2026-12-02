@@ -16,6 +16,15 @@ jobs:
       version: ${{ steps.notes.outputs.version }}
       sha256: ${{ steps.archive.outputs.sha256 }}
     steps:
+      - name: Require the Homebrew tap token
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo '::error::Set the HOMEBREW_TAP_TOKEN secret before creating a release.'
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -24,23 +33,14 @@ jobs:
         id: notes
         shell: bash
         run: |
-          number='(0|[1-9][0-9]*)'
-          prerelease_id="(${number}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
-          build_id='[0-9A-Za-z-]+'
-          semver="^v${number}\.${number}\.${number}(-${prerelease_id}(\.${prerelease_id})*)?(\+${build_id}(\.${build_id})*)?$"
-          if [[ ! "$GITHUB_REF_NAME" =~ $semver ]]; then
-            printf 'Expected a v<semver> tag, got %s\n' "$GITHUB_REF_NAME" >&2
-            exit 1
-          fi
-          version="${GITHUB_REF_NAME#v}"
+          version="$(scripts/release-version.sh "$GITHUB_REF_NAME")"
           scripts/release-notes.sh "$version" > notes.md
           printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
       - name: Hash the source archive
         id: archive
         run: |
-          encoded_tag="$(jq -rn --arg tag "$GITHUB_REF_NAME" '$tag | @uri')"
-          url="https://github.com/nicolaair/rex-presets/archive/refs/tags/${encoded_tag}.tar.gz"
+          url="https://github.com/nicolaair/rex-presets/archive/refs/tags/${GITHUB_REF_NAME}.tar.gz"
           archive="${RUNNER_TEMP}/rex-presets.tar.gz"
           curl --fail --silent --show-error --location --output "$archive" "$url"
           checksum="$(sha256sum "$archive")"
@@ -49,7 +49,9 @@ jobs:
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md
 
   tap:
     runs-on: macos-latest
@@ -66,6 +68,7 @@ jobs:
         with:
           repository: nicolaair/homebrew-tap
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          persist-credentials: false
           path: tap
 
       - name: Generate the Homebrew formula
@@ -76,6 +79,8 @@ jobs:
           scripts/formula.sh "$VERSION" "$ARCHIVE_SHA256" > tap/Formula/rex-presets.rb
 
       - name: Audit, install and test the formula
+        env:
+          HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
         run: |
           taps="$(brew --repository)/Library/Taps/nicolaair"
           mkdir -p "$taps"
@@ -89,6 +94,8 @@ jobs:
 
       - name: Push the tested formula
         working-directory: tap
+        env:
+          TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
           git add -- Formula/rex-presets.rb
           if git diff --cached --quiet -- Formula/rex-presets.rb; then
@@ -97,4 +104,5 @@ jobs:
           git -c user.name="$GITHUB_ACTOR" \
             -c user.email="${GITHUB_ACTOR_ID}+${GITHUB_ACTOR}@users.noreply.github.com" \
             commit -m "rex-presets $VERSION"
-          git push
+          branch=$(git symbolic-ref HEAD)
+          git push "https://x-access-token:${TOKEN}@github.com/nicolaair/homebrew-tap.git" "HEAD:$branch"
