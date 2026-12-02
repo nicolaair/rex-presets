@@ -1,131 +1,84 @@
 # rex-presets
 
-`rex-presets` helps you manage multiple coding agents in the Rex terminal multiplexer. Open a shell next to the current tab, jump to a pane that needs attention, or launch an agent in a separate Git worktree. Agents start only when you invoke the worktree action. The presets use your existing Rex sessions.
+Presets for [Rex](https://www.superlogical.com/rex) by Superlogical: actions and keys for the Rex apps, run by the Rex server. They open a tab after the current one, jump to the pane that needs attention, and start an agent in a new Git worktree.
+
+Rex is in beta. This repository has no Rex code; you need your own Rex install.
 
 ## Requirements
 
-- Rex `0.1.0-preview.25` or newer (API revision 24). The Rex server reads `init.lua` and runs the presets on its host as its own user. Install and run the optional tracker there as the same user. If the Mac app connects to a Linux server, install `rex-presets` on the Linux host.
-- macOS and Linux servers support the presets and the tracker. On Windows and FreeBSD servers the presets load and run, and `alt+cmd+.` cycles all attention panes without the tracker.
-- `agent_worktree` requires Git 2.31 or newer on the server host, including Windows. Interactive use needs a Rex app that can show prompts.
-- The tracker needs the Rex CLI on the server host. Use `REX_BIN` to override the [CLI lookup](#unseen-first-the-attention-tracker).
+- Rex `0.1.0-preview.25` or newer. The Rex server loads `init.lua` and runs the presets. Install `rex-presets` and run the tracker on the server host, as the server's user.
+- A macOS or Linux server. The keys work in the Rex apps connected to it. Only a macOS server with the Mac app is tested live.
+- Windows is not supported yet; support may come later. On a Windows server each preset logs a warning and registers nothing.
+- `agent_worktree` needs Git 2.31 or newer. Its prompts need a Rex app that can show them; otherwise [pass the arguments](#agent-in-a-git-worktree).
 
-**Tested on** macOS with the Rex server and app at `0.1.0-preview.25`. Linux and Windows server behavior has unit-test coverage only. In particular, `agent_worktree` is untested on a live Windows server.
+## Install
 
-## Install with Homebrew
+With Homebrew, run `brew install nicolaair/tap/rex-presets` (if asked, trust the tap with `brew trust --tap nicolaair/tap`). Copy the `package.path` line from `brew info rex-presets` into `init.lua`. From a clone, add `package.path = "/path/to/rex-presets/?.lua;" .. package.path` instead.
 
-1. If Homebrew asks you to trust the tap, run `brew trust --tap nicolaair/tap`. Install with `brew install nicolaair/tap/rex-presets`.
-2. Run `brew info rex-presets` and copy the `package.path` line from the caveats into the server's `init.lua` (usually `~/.config/rex/init.lua`, or `%AppData%\rex\init.lua` on Windows). Add one line per preset you want to enable, then run `rex config reload`.
+Enable the presets you want in the server's `init.lua` (usually `~/.config/rex/init.lua`), then run `rex config reload`.
 
-   ```lua
-   require("rex_presets.tab_after_current").setup()
-   require("rex_presets.attention_next").setup()
-   require("rex_presets.agent_worktree").setup()
-   ```
+```lua
+require("rex_presets.tab_after_current").setup()
+require("rex_presets.attention_next").setup()
+require("rex_presets.agent_worktree").setup()
+```
 
-## Install from a clone
-
-1. Clone the [repository](https://github.com/nicolaair/rex-presets) onto the Rex server host.
-2. Add the absolute path to the clone and the presets you want to the server's `init.lua`. Run `rex config reload`.
-
-   ```lua
-   package.path = "/path/to/rex-presets/?.lua;" .. package.path
-   require("rex_presets.tab_after_current").setup()
-   require("rex_presets.attention_next").setup()
-   require("rex_presets.agent_worktree").setup()
-   ```
+Every `setup` takes `key` (a key string, or `false` for no binding) and `select_delay` (seconds to wait before the app shows the tab, default `0.15`, `0` to skip).
 
 ## New tab after current
 
-`tab_after_current` registers `tab_new_after_current` on `cmd+t`, replacing Rex's built-in binding. It opens a shell tab immediately after the current tab, using the current pane's working directory when the pane reports it. Otherwise Rex opens the shell in its default directory.
-
-| Option | Default | Effect |
-| --- | --- | --- |
-| `key` | `"cmd+t"` | Bind a custom key or pass `false` to keep Rex's built-in binding. |
-| `select_delay` | `0.15` | Seconds to wait before asking the app to show the tab. Use `0` to skip the wait. |
-
-```lua
-require("rex_presets.tab_after_current").setup({ key = "ctrl+shift+t" })
-```
+`tab_after_current` binds `cmd+t` to open a shell tab after the current one, in the current pane's directory. It replaces Rex's built-in `cmd+t`; pass `key = false` to keep that.
 
 ## Next pane needing attention
 
-`attention_next` registers `attention_next` on `alt+cmd+.`. It cycles through panes across all sessions on the current Rex server. By default, blocked panes come first, followed by errors and then completed work, with the oldest report first within each group. A done record can remain in the cycle after the blue dot clears, until the program reports again or the record is removed.
+`attention_next` binds `alt+cmd+.` to cycle through panes that need attention in all sessions, oldest report first within each state.
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `key` | `"alt+cmd+."` | Bind a custom key or pass `false` to skip binding. |
-| `select_delay` | `0.15` | Seconds to wait before asking the app to show the pane's tab. Use `0` to skip the wait. |
-| `states` | `{ "blocked", "error", "done" }` | Non-empty list of states in priority order. Also accepts `working` and `idle` for the cycle. |
-| `state_dir` | `$XDG_STATE_HOME/rex-presets` or `~/.local/state/rex-presets` | Directory containing the tracker snapshot. |
+| `states` | `{ "blocked", "error", "done" }` | States to visit, in priority order. `working` and `idle` also work. |
+| `state_dir` | `$XDG_STATE_HOME/rex-presets`, else `~/.local/state/rex-presets` | Tracker snapshot directory. No default when `HOME` is unset. |
 
-Cycle through blocked panes only.
+### Unseen first: the tracker
 
-```lua
-require("rex_presets.attention_next").setup({ states = { "blocked" } })
-```
+The optional tracker guesses from server events which tabs still show a blue dot. The key visits those panes first. If the snapshot is missing or over 90 seconds old, or no unseen pane is left, the key cycles through all attention panes. Statuses that exist when the tracker starts count as seen.
 
-### Unseen first: the attention tracker
-
-Rex shows a blue tab dot for an unseen blocked, error, or done status. Only the app knows which statuses it has shown, so the optional tracker uses server events to estimate which panes still have a dot. With the default state order, the key visits unseen blocked panes, then unseen errors, then unseen completed panes, oldest first within each group. Once no other pane is marked unseen, the key cycles through every attention pane, including ones you have seen. It also uses that full cycle if the snapshot is missing or invalid, or if the tracker's last heartbeat is more than 90 seconds old.
-
-A tab switch marks that tab's statuses seen, and the tracker assumes you are watching the active tab in the session where you last switched tabs. A session switch without a tab switch can therefore mark a fresh status in the session you left as seen. A new status in the session you are watching can get one extra jump if you last switched tabs more recently in another session. The server tracks the active tab per session, so if you share a session between a Mac and an iPhone, a tab switch in either app marks statuses seen for both.
-
-Start the tracker with `brew services start rex-presets` and stop it with `brew services stop rex-presets`. From a clone, run `bin/rex-presets-tracker` in a spare pane and press Ctrl+C to stop it. The tracker uses one `rex` process of about 40 MB. It reads statuses and writes one snapshot without creating, focusing, or closing tabs, panes, or sessions.
-
-- **Location.** Run it on the Rex server host as the server's user so the action can read its snapshot. The wrapper rejects `REX_SERVER` values such as `ssh://…` and `tcp://…`. Supply only a local socket when setting `REX_SERVER`. Avoid Unix sockets forwarded over SSH, which the wrapper cannot detect. A shared Linux server running as the `rex` system account is unsupported in v0.1.
-- **State and log.** The snapshot is `$XDG_STATE_HOME/rex-presets/attention.json`, or `~/.local/state/rex-presets/attention.json` when `XDG_STATE_HOME` is unset or empty. The tracker and server must see the same `XDG_STATE_HOME`. To use an explicit directory, set `REX_PRESETS_STATE_DIR` for the tracker and pass the same path as `state_dir` to `attention_next.setup`. The action writes its visits separately in `attention-visits.json`. The Homebrew service logs to `$(brew --prefix)/var/log/rex-presets-tracker.log`.
-- **CLI lookup.** The wrapper tries `REX_BIN`, then `rex` on `PATH`. On macOS it then looks in the server app bundle installed by Rex at `~/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex`. On Linux it tries `~/.local/bin/rex`, `/usr/local/bin/rex`, and `/usr/bin/rex` in that order.
-- **Linux.** Homebrew creates the systemd user unit `~/.config/systemd/user/sh.brew.rex-presets.service`. It runs while you are logged in. To keep it running after logout, run `loginctl enable-linger "$USER"` once. Alpine and other hosts without systemd are untested. Run `rex-presets-tracker` from your own supervisor there.
-- **Windows and FreeBSD.** The wrapper reports an unsupported platform and exits. The key uses the full attention cycle. On Windows servers, the presets skip the `select_delay` wait, so the app may occasionally fail to follow a tab switch.
+- Start it with `brew services start rex-presets`, or from a clone with `bin/rex-presets-tracker` in a spare pane. Stop it with `brew services stop rex-presets` or Ctrl+C; its `rex do` child stops with it.
+- With the Rex server down, it retries every 15 seconds instead of starting the server.
+- A non-empty `REX_SERVER` must be a local socket.
+- For another snapshot directory, set `REX_PRESETS_STATE_DIR` for the tracker and the same `state_dir` for `attention_next`.
+- It finds the `rex` CLI via `REX_BIN` (an error if set but not executable), then `PATH`, then the Rex install location.
+- The Homebrew service logs to `$(brew --prefix)/var/log/rex-presets-tracker.log`. On Linux, run `loginctl enable-linger "$USER"` once to keep it after logout.
 
 ## Agent in a Git worktree
 
-`agent_worktree` registers `agent_worktree` on `alt+cmd+g`. From a pane in a Git worktree, enter a branch and pick an agent. The preset creates or reuses a worktree, opens a tab after the current one, and labels it with the branch. It types the agent command followed by Enter into your shell in the new tab. Pick Shell to leave the shell ready for input. Cancelling either prompt leaves worktrees and tabs untouched.
+`agent_worktree` binds `alt+cmd+g`. From a pane in a Git worktree, it asks for a branch and an agent, creates or reuses the branch's worktree, opens a tab after the current one in it, and types the agent's command. The current pane must have reported its directory, or the action fails with "the current pane has not reported its directory".
+
+Pass `branch` and `agent` (an `id` from `agents`) to skip the prompts; an unknown `agent` is an error.
+
+```sh
+rex do agent_worktree branch=feat/x agent=codex
+```
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `key` | `"alt+cmd+g"` | Bind a custom key or pass `false` to skip binding. |
-| `select_delay` | `0.15` | Seconds to wait before asking the app to show the tab. Use `0` to skip the wait. |
-| `git` | `"git"` | Git executable. Pass an absolute path via `opts.git` if Git is missing from the server's `PATH`. |
-| `path` | `"{parent}/{repo}.worktrees/{branch}"` | New worktree path. `{root}` is the main checkout, `{parent}` its parent directory, `{repo}` its directory name, and `{branch}` the branch name with slashes replaced by hyphens. |
-| `git_timeout` | `20` | Timeout for `git worktree add` in seconds. Accepts positive values up to `25`. |
-| `agents` | Claude Code (`claude`), Codex (`codex`), Shell (`shell`) | Non-empty list of entries with unique `id`, a `title`, and an optional `command`. By default, Claude Code runs `claude`, Codex runs `codex`, and Shell runs no command. With one entry the action skips the agent picker. |
+| `git` | `"git"` | Git executable. Set it to an absolute path if `git` is not on the server's `PATH`. |
+| `path` | `"{parent}/{repo}.worktrees/{branch}"` | Worktree path. `{root}` is the main checkout, `{parent}` its parent, `{repo}` its name, `{branch}` the branch with `/` replaced by `-`. |
+| `git_timeout` | `15` | Seconds for `git worktree add`, up to `15`. |
+| `agents` | `claude`, `codex`, `shell` | List of `{ id, title, command }` with unique `id`. No or empty `command` types nothing. One entry skips the picker. |
 
-The default path puts branch `feat/search` from `/projects/app` in `/projects/app.worktrees/feat-search`. To offer just Codex, configure a single entry.
+A new branch starts from the current HEAD when no local or remote branch matches. If a worktree's directory was deleted, run `git worktree prune`.
 
-```lua
-require("rex_presets.agent_worktree").setup({
-  agents = { { id = "codex", title = "Codex", command = "codex" } },
-})
-```
+## Other keys
 
-Bare repositories and submodules are unsupported. When there is no matching local or remote-tracking branch, the new branch starts from the current worktree's HEAD. Remove worktrees manually with `git worktree remove <path>`.
-
-## Other clients and keys
-
-`cmd` is the same modifier as `super` or `win`, so `cmd+t` means Win+T on Windows. The server's `init.lua` cannot bind keys per client. Pass `key = false` and choose a binding with `rex.bind`.
+`cmd` is the same as `super`. To bind a second key, call `rex.bind` with the action name.
 
 ```lua
-require("rex_presets.tab_after_current").setup({ key = false })
 rex.bind("ctrl+shift+t", "tab_new_after_current")
 ```
 
-## Troubleshooting
-
-A failed `require` fails the whole config load. If you share your config with machines that lack the package, guard the import for each preset.
-
-```lua
-local ok, preset = pcall(require, "rex_presets.tab_after_current")
-if ok then
-  preset.setup()
-end
-```
-
-Run `rex config check /path/to/init.lua` to check the configuration for diagnostics.
-
 ## Contributing
 
-See [AGENTS.md](AGENTS.md) for the preset contract. Run `mise install && mise run setup` once per clone, then run `mise run check`.
+See [AGENTS.md](AGENTS.md). A plain `vX.Y.Z` tag publishes a release; pre-release tags do not.
 
 ## License
 
