@@ -8,57 +8,93 @@ permissions:
   contents: read
 
 jobs:
-  update-homebrew-tap:
+  release:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.notes.outputs.version }}
+      sha256: ${{ steps.archive.outputs.sha256 }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Validate the tag and extract release notes
+        id: notes
+        shell: bash
+        run: |
+          number='(0|[1-9][0-9]*)'
+          prerelease_id="(${number}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+          build_id='[0-9A-Za-z-]+'
+          semver="^v${number}\.${number}\.${number}(-${prerelease_id}(\.${prerelease_id})*)?(\+${build_id}(\.${build_id})*)?$"
+          if [[ ! "$GITHUB_REF_NAME" =~ $semver ]]; then
+            printf 'Expected a v<semver> tag, got %s\n' "$GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          version="${GITHUB_REF_NAME#v}"
+          scripts/release-notes.sh "$version" > notes.md
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
       - name: Hash the source archive
         id: archive
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
-          encoded_tag="$(jq -rn --arg tag "$TAG" '$tag | @uri')"
+          encoded_tag="$(jq -rn --arg tag "$GITHUB_REF_NAME" '$tag | @uri')"
           url="https://github.com/nicolaair/rex-presets/archive/refs/tags/${encoded_tag}.tar.gz"
           archive="${RUNNER_TEMP}/rex-presets.tar.gz"
           curl --fail --silent --show-error --location --output "$archive" "$url"
           checksum="$(sha256sum "$archive")"
-          printf 'url=%s\nsha256=%s\n' "$url" "${checksum%% *}" >> "$GITHUB_OUTPUT"
+          printf 'sha256=%s\n' "${checksum%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md
+
+  tap:
+    runs-on: macos-latest
+    needs: release
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Check out the Homebrew tap
         uses: actions/checkout@v4
         with:
           repository: nicolaair/homebrew-tap
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
 
-      - name: Update the Homebrew formula
+      - name: Generate the Homebrew formula
         env:
-          TAG: ${{ github.ref_name }}
-          ARCHIVE_URL: ${{ steps.archive.outputs.url }}
-          ARCHIVE_SHA256: ${{ steps.archive.outputs.sha256 }}
+          ARCHIVE_SHA256: ${{ needs.release.outputs.sha256 }}
         run: |
-          mkdir -p Formula
-          cat > Formula/rex-presets.rb <<EOF
-          class RexPresets < Formula
-            desc "Reusable Lua presets for the Rex terminal multiplexer"
-            homepage "https://github.com/nicolaair/rex-presets"
-            url "$ARCHIVE_URL"
-            sha256 "$ARCHIVE_SHA256"
-            license "MIT"
+          mkdir -p tap/Formula
+          scripts/formula.sh "$VERSION" "$ARCHIVE_SHA256" > tap/Formula/rex-presets.rb
 
-            def install
-              pkgshare.install "rex_presets"
-            end
+      - name: Audit, install and test the formula
+        run: |
+          taps="$(brew --repository)/Library/Taps/nicolaair"
+          mkdir -p "$taps"
+          ln -s "$GITHUB_WORKSPACE/tap" "$taps/homebrew-tap"
+          if brew command trust >/dev/null 2>&1; then
+            brew trust --tap nicolaair/tap
+          fi
+          brew audit --strict --online nicolaair/tap/rex-presets
+          brew install nicolaair/tap/rex-presets
+          brew test nicolaair/tap/rex-presets
 
-            test do
-              assert_predicate pkgshare/"rex_presets/lib/client.lua", :exist?
-            end
-          end
-          EOF
-
+      - name: Push the tested formula
+        working-directory: tap
+        run: |
           git add -- Formula/rex-presets.rb
           if git diff --cached --quiet -- Formula/rex-presets.rb; then
             exit 0
           fi
           git -c user.name="$GITHUB_ACTOR" \
             -c user.email="${GITHUB_ACTOR_ID}+${GITHUB_ACTOR}@users.noreply.github.com" \
-            commit -m "rex-presets ${TAG#v}"
+            commit -m "rex-presets $VERSION"
           git push
