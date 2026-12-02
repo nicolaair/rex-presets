@@ -1,0 +1,371 @@
+local fake_rex = require("support.fake_rex")
+local fake_server = require("support.fake_server")
+
+local ACTION = "agent_worktree"
+
+local function success(stdout)
+  return { ok = true, code = 0, stdout = stdout or "", stderr = "", timed_out = false }
+end
+
+local function failure(stderr)
+  return { ok = false, code = 1, stdout = "", stderr = stderr or "", timed_out = false }
+end
+
+describe(ACTION, function()
+  local r, preset, session, model, ctx, git
+
+  local function setup(opts)
+    opts = opts or {}
+    if opts.select_delay == nil then
+      opts.select_delay = 0
+    end
+    preset.setup(opts)
+  end
+
+  local function assert_no_window()
+    assert.same({ "window:1", "window:2" }, fake_server.window_ids(model, ctx.session_id))
+    for _, call in ipairs(r.calls) do
+      assert.not_equal("session.new_window", call.method)
+    end
+  end
+
+  before_each(function()
+    r = fake_rex.new()
+    preset = require("rex_presets.agent_worktree")
+    ctx = { session_id = "session:1", block_id = "block:2" }
+    session = {
+      session_id = ctx.session_id,
+      active_window_id = "window:1",
+      windows = {
+        {
+          window_id = "window:1",
+          focused_block_id = "block:1",
+          blocks = {
+            { block_id = "block:1", pwd = "file:///tmp/app/focused" },
+            { block_id = "block:2", pwd = "file:///tmp/app/sub" },
+            { block_id = "block:3" },
+          },
+        },
+        { window_id = "window:2", blocks = {} },
+      },
+    }
+    model = { sessions = { session } }
+    fake_server.install(r, model)
+    git = {
+      ["rev-parse"] = success("/tmp/app\n/tmp/app/.git\n"),
+      ["check-ref-format"] = success(),
+      list = success("worktree /tmp/app\nbranch refs/heads/main\n"),
+      ["show-ref"] = failure(),
+      ["for-each-ref"] = success(),
+      add = success(),
+    }
+    r:on_exec(function(argv)
+      if argv[1] == "sleep" then
+        return success()
+      end
+      local command = argv[2] == "worktree" and argv[3] or argv[2]
+      return assert(git[command], "unexpected command: " .. tostring(command))
+    end)
+  end)
+
+  it("registers the action title, keywords and optional string arguments", function()
+    setup()
+
+    local action = r.actions[ACTION]
+    assert.equal("New Agent in Git Worktree…", action.title)
+    assert.equal("agent worktree git branch claude codex", action.keywords)
+    assert.same({ branch = "string?", agent = "string?" }, action.args)
+  end)
+
+  it("creates a branch from both prompts and types the chosen command in the next tab", function()
+    setup()
+    r:answer("input", "  feat/x  ")
+    r:answer("pick", "codex")
+
+    local result = r:run(ACTION, ctx)
+
+    local path = "/tmp/app.worktrees/feat-x"
+    assert.same({
+      path = path,
+      branch = "feat/x",
+      created = true,
+      agent = "codex",
+      window_id = "window:new1",
+    }, result)
+    assert.same({
+      {
+        kind = "input",
+        spec = {
+          title = "Agent worktree: branch",
+          placeholder = "feature/name",
+          confirm = "Create or Open Worktree",
+        },
+      },
+      {
+        kind = "pick",
+        spec = {
+          title = "Agent for feat/x",
+          items = {
+            { id = "claude", title = "Claude Code", subtitle = "claude", icon = "code" },
+            { id = "codex", title = "Codex", subtitle = "codex", icon = "code" },
+            { id = "shell", title = "Shell", subtitle = "No command", icon = "terminal" },
+          },
+        },
+      },
+    }, r.prompts)
+    assert.equal(6, #r.execs)
+    assert.same(
+      { "git", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir" },
+      r.execs[1].argv
+    )
+    assert.same({ cwd = "/tmp/app/sub", timeout = 5 }, r.execs[1].opts)
+    assert.same({
+      argv = { "git", "check-ref-format", "--branch", "feat/x" },
+      opts = { cwd = "/tmp/app/sub", timeout = 5 },
+    }, r.execs[2])
+    assert.same({
+      argv = { "git", "worktree", "add", "-b", "feat/x", path },
+      opts = { cwd = "/tmp/app", timeout = 20 },
+    }, r.execs[6])
+    assert.same(
+      { "window:1", "window:new1", "window:2" },
+      fake_server.window_ids(model, ctx.session_id)
+    )
+    local window = session.windows[2]
+    assert.equal(window.window_id, session.active_window_id)
+    assert.equal("feat/x", window.label)
+    assert.same({ cwd = path, initial_input = "codex\r" }, window.layout.options)
+  end)
+
+  it("reuses an existing worktree without adding one", function()
+    setup()
+    git.list = success("worktree /srv/checkout/x\nbranch refs/heads/feat/x\n")
+
+    local result = r:run(ACTION, ctx, { branch = "feat/x", agent = "codex" })
+
+    assert.equal("/srv/checkout/x", result.path)
+    assert.is_false(result.created)
+    assert.equal(result.path, session.windows[2].layout.options.cwd)
+    assert.equal(3, #r.execs)
+    assert.same({ "git", "worktree", "list", "--porcelain" }, r.execs[3].argv)
+  end)
+
+  it("uses explicit arguments without prompts, even if rex.ui is absent", function()
+    setup()
+    r.rex.ui = nil
+
+    local result = r:run(ACTION, ctx, { branch = "feat/x", agent = "claude" })
+
+    assert.equal("claude", result.agent)
+    assert.same({}, r.prompts)
+  end)
+
+  it("does not write or open a window if the branch prompt is cancelled", function()
+    setup()
+    r:answer("input", nil, "cancelled")
+
+    assert.is_nil(r:run(ACTION, ctx))
+    assert.equal(1, #r.prompts)
+    assert.equal(1, #r.execs)
+    assert.equal("rev-parse", r.execs[1].argv[2])
+    assert_no_window()
+  end)
+
+  it("does not write or open a window if the agent pick is cancelled", function()
+    setup()
+    r:answer("input", "feat/x")
+    r:answer("pick", nil, "cancelled")
+
+    assert.is_nil(r:run(ACTION, ctx))
+    assert.equal("pick", r.prompts[2].kind)
+    assert.equal(2, #r.execs)
+    assert.equal("check-ref-format", r.execs[2].argv[2])
+    assert_no_window()
+  end)
+
+  it("returns nil for a whitespace-only branch", function()
+    setup()
+    r:answer("input", " \t ")
+
+    assert.is_nil(r:run(ACTION, ctx))
+    assert.equal(1, #r.execs)
+    assert.equal(1, #r.prompts)
+    assert_no_window()
+  end)
+
+  it("raises an invalid branch error before asking for the agent", function()
+    setup()
+    git["check-ref-format"] = failure()
+    r:answer("input", "bad name")
+
+    assert.has_error(function()
+      r:run(ACTION, ctx)
+    end, "agent_worktree: invalid branch name: bad name")
+    assert.equal(1, #r.prompts)
+    assert.equal(2, #r.execs)
+    assert_no_window()
+  end)
+
+  it("raises outside a Git worktree before asking any prompts", function()
+    setup()
+    git["rev-parse"] = failure()
+
+    assert.has_error(function()
+      r:run(ACTION, ctx)
+    end, "agent_worktree: /tmp/app/sub is not inside a git work tree")
+    assert.same({}, r.prompts)
+    assert.equal(1, #r.execs)
+    assert_no_window()
+  end)
+
+  it("raises when the pane has not reported its directory", function()
+    setup()
+    ctx.block_id = "block:3"
+
+    assert.has_error(function()
+      r:run(ACTION, ctx)
+    end, "agent_worktree: the current pane has not reported its directory")
+    assert.same({}, r.execs)
+    assert.same({}, r.prompts)
+    assert_no_window()
+  end)
+
+  it("raises if prompts are needed but rex.ui is absent", function()
+    setup()
+    r.rex.ui = nil
+
+    assert.has_error(function()
+      r:run(ACTION, ctx)
+    end, "agent_worktree: this Rex has no prompts (rex.ui); pass branch= and agent= or update Rex")
+    assert.equal(1, #r.execs)
+    assert_no_window()
+  end)
+
+  it("reports an unsupported branch prompt", function()
+    setup()
+    r:answer("input", nil, "unsupported")
+
+    assert.has_error(function()
+      r:run(ACTION, ctx)
+    end, "agent_worktree: prompt failed: unsupported")
+    assert.equal(1, #r.execs)
+    assert_no_window()
+  end)
+
+  it("reports a failed agent pick", function()
+    setup()
+    r:answer("pick", nil, "timeout")
+
+    assert.has_error(function()
+      r:run(ACTION, ctx, { branch = "feat/x" })
+    end, "agent_worktree: prompt failed: timeout")
+    assert.equal(2, #r.execs)
+    assert_no_window()
+  end)
+
+  it("skips the pick for a single configured agent", function()
+    setup({ agents = { { id = "custom", title = "Custom", command = "custom --flag" } } })
+    r:answer("input", "feat/x")
+
+    local result = r:run(ACTION, ctx)
+
+    assert.equal("custom", result.agent)
+    assert.equal("custom --flag\r", session.windows[2].layout.options.initial_input)
+    assert.equal(1, #r.prompts)
+    assert.equal("input", r.prompts[1].kind)
+  end)
+
+  it("does not type anything for the Shell agent", function()
+    setup()
+
+    r:run(ACTION, ctx, { branch = "feat/x", agent = "shell" })
+
+    assert.is_nil(session.windows[2].layout.options.initial_input)
+  end)
+
+  it("lists configured IDs for an unknown explicit agent", function()
+    setup()
+
+    assert.has_error(function()
+      r:run(ACTION, ctx, { branch = "feat/x", agent = "other" })
+    end, "agent_worktree: unknown agent: other (available: claude, codex, shell)")
+    assert.same({}, r.prompts)
+    assert.equal(2, #r.execs)
+    assert_no_window()
+  end)
+
+  it("trims a 200-character branch to 128 characters only in the window label", function()
+    setup()
+    local branch = string.rep("a", 200)
+
+    local result = r:run(ACTION, ctx, { branch = branch, agent = "shell" })
+
+    assert.equal(branch, result.branch)
+    assert.equal(branch:sub(1, 128), session.windows[2].label)
+  end)
+
+  it("warns and uses the default agents for an invalid list", function()
+    setup({ agents = { { id = "custom", title = "Custom", command = false } } })
+    r:answer("pick", "codex")
+
+    local result = r:run(ACTION, ctx, { branch = "feat/x" })
+
+    assert.equal("codex", result.agent)
+    assert.equal(3, #r.prompts[1].spec.items)
+    assert.equal(1, #r.logs)
+    assert.equal("warn", r.logs[1].level)
+    assert.matches("agents", r.logs[1].msg)
+  end)
+
+  it("uses the focused pane and forwards the configured Git options", function()
+    ctx.block_id = nil
+    setup({ git = "/custom/git", path = "{root}/{branch}", git_timeout = 25 })
+
+    local result = r:run(ACTION, ctx, { branch = "feat/x", agent = "shell" })
+
+    assert.equal("/tmp/app/feat-x", result.path)
+    assert.equal("/tmp/app/focused", r.execs[1].opts.cwd)
+    assert.same({
+      argv = { "/custom/git", "worktree", "add", "-b", "feat/x", result.path },
+      opts = { cwd = "/tmp/app", timeout = 25 },
+    }, r.execs[6])
+  end)
+
+  it("warns and falls back for invalid Git options", function()
+    setup({ git = false, path = "", git_timeout = 26 })
+
+    local result = r:run(ACTION, ctx, { branch = "feat/x", agent = "shell" })
+
+    assert.equal("/tmp/app.worktrees/feat-x", result.path)
+    assert.equal("git", r.execs[6].argv[1])
+    assert.equal(20, r.execs[6].opts.timeout)
+    assert.equal(3, #r.logs)
+    for _, log in ipairs(r.logs) do
+      assert.equal("warn", log.level)
+    end
+  end)
+
+  it("warns and uses the default binding and delay for invalid option types", function()
+    require("rex_presets.lib.client").SEP = "/"
+    setup({ key = 123, select_delay = "soon" })
+
+    r:run(ACTION, ctx, { branch = "feat/x", agent = "shell" })
+
+    assert.same({ { key = "alt+cmd+g", action = ACTION } }, r.bindings)
+    assert.same({ "sleep", "0.15" }, r.execs[7].argv)
+    assert.equal(2, #r.logs)
+    for _, log in ipairs(r.logs) do
+      assert.equal("warn", log.level)
+    end
+  end)
+
+  it("reports a failed worktree add without opening a window", function()
+    setup()
+    git.add = failure("could not create worktree\n")
+
+    assert.has_error(function()
+      r:run(ACTION, ctx, { branch = "feat/x", agent = "shell" })
+    end, "agent_worktree: could not create worktree")
+    assert_no_window()
+  end)
+end)
