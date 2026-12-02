@@ -29,8 +29,11 @@ run = [
 ]
 
 [tasks.test]
-description = "Run busted specs"
-run = "if [ -d spec ]; then busted; else echo 'No specs yet.'; fi"
+description = "Run busted specs and release script tests"
+run = [
+  "if [ -d spec ]; then busted; else echo 'No specs yet.'; fi",
+  "scripts/test-release.sh",
+]
 
 [tasks.rex-check]
 description = "Verify preset registrations with the rex binary (no running server required)"
