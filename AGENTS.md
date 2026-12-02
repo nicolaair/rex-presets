@@ -1,0 +1,28 @@
+# rex-presets
+
+This repository ships reusable Lua 5.1 presets for the Rex terminal multiplexer. Users load a preset from their own `init.lua` and call `setup` to register its action and configure its key.
+
+## Layout
+
+- `rex_presets/` contains the preset modules. Keep preset logic in pure functions in `rex_presets/lib/`.
+- `spec/` contains busted specs. Shared fakes live in `spec/support/`.
+- `.github/workflows/` runs `mise run check` and updates the Homebrew tap for release tags.
+
+## Preset contract
+
+- Return a module table that exports `setup(opts)`. Register actions and bindings in `setup` and return the module table.
+- Use the default key if `opts.key` is absent, use a custom key if supplied, and skip the binding if `opts.key` is `false`. Preserve action names so existing user bindings keep working.
+- Call `rex.call`, `rex.exec` and `rex.client.queue` only inside action callbacks. Rex adds the global `rex` table to Lua 5.1.
+
+## Checks
+
+- Tools and tasks are in `mise.toml`. Once per clone: `mise install && mise run setup` (luacheck and busted go to `.luarocks/`).
+- `mise run check` runs what CI runs: StyLua, luacheck, actionlint and busted specs. `mise run fmt` formats.
+- `mise run rex-check` loads every preset into a scratch config and asserts one action and one binding per preset and zero diagnostics. The check runs with the `rex` CLI and `jq` without a running Rex server.
+
+## Conventions
+
+- Indent Lua with two spaces, use Unix line endings and keep lines within 100 columns. Write comments in English and explain why the code works that way.
+- Strings a Rex user sees inside the app (action titles, prompt titles and placeholders, toasts, action error messages) say "Presets" or name the feature, never "rex-presets". Keep "rex-presets" for the package, repo, formula, paths, service and log names.
+- Write docs and commits in English. Use `area: change` for commit subjects, for example `attention_next: skip idle panes`.
+- Keep commits and PRs free of agent co-authorship and generated-with footers.

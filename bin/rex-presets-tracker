@@ -1,0 +1,107 @@
+#!/bin/sh
+set -eu
+
+os=$(uname -s)
+case "$os" in
+  Darwin|Linux) ;;
+  *)
+    printf 'rex-presets-tracker: unsupported on %s; alt+cmd+. works without the tracker\n' "$os" >&2
+    exit 1
+    ;;
+esac
+
+if [ "$#" -ne 0 ]; then
+  printf 'rex-presets-tracker: this wrapper takes no arguments\n' >&2
+  exit 1
+fi
+
+# A unix:// socket forwarded over ssh is indistinguishable from a local server socket.
+if [ -n "${REX_SERVER:-}" ]; then
+  case "$REX_SERVER" in
+    unix://*|/*) ;;
+    *)
+      printf "rex-presets-tracker: REX_SERVER=%s is not a local socket; run the tracker on the server's host as the server's user\n" "$REX_SERVER" >&2
+      exit 1
+      ;;
+  esac
+fi
+
+self=$(readlink -f "$0")
+prefix=$(cd "${self%/*}/.." && pwd -P)
+root=$prefix
+script=rex_presets/scripts/attention_tracker.lua
+if [ -f "$prefix/share/rex-presets/$script" ]; then
+  root=$prefix/share/rex-presets
+fi
+
+find_rex() {
+  if [ -n "${REX_BIN:-}" ]; then
+    candidate=$(command -v -- "$REX_BIN") && [ -f "$candidate" ] && [ -x "$candidate" ] || return 1
+    printf '%s\n' "$candidate"
+    return
+  fi
+  if command -v rex; then
+    return
+  fi
+  case "$os" in
+    Darwin)
+      set -- "${HOME:-}/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+      ;;
+    Linux)
+      set -- "${HOME:-}/.local/bin/rex" /usr/local/bin/rex /usr/bin/rex
+      ;;
+  esac
+  for candidate do
+    if [ -x "$candidate" ]; then
+      printf '%s\n' "$candidate"
+      return
+    fi
+  done
+  return 1
+}
+
+stop() {
+  trap '' TERM INT
+  # Read the PID from the shell so a signal just after launch can still find the child.
+  set +u
+  child=$!
+  if [ -n "$child" ]; then
+    # Asynchronous jobs can inherit SIGINT ignored. Use TERM for either stop signal.
+    kill -s TERM "$child" 2>/dev/null || true
+    wait "$child" 2>/dev/null || true
+  fi
+  exit "$1"
+}
+
+run_child() {
+  "$@" &
+  wait "$!"
+}
+
+trap 'stop 143' TERM
+trap 'stop 130' INT
+
+once=${REX_PRESETS_TRACKER_ONCE:-0}
+if ! rex=$(find_rex); then
+  if [ -n "${REX_BIN:-}" ]; then
+    printf 'rex-presets-tracker: REX_BIN=%s is not executable\n' "$REX_BIN" >&2
+  else
+    printf 'rex-presets-tracker: rex CLI not found; set REX_BIN\n' >&2
+  fi
+  if [ "$once" != 1 ]; then
+    run_child sleep 60 || true
+  fi
+  exit 1
+fi
+
+dir=${REX_PRESETS_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/rex-presets}
+mkdir -p "$dir"
+set -- do --autostart=false "$root/$script" --all "root=$root" "state_dir=$dir"
+if [ "$once" = 1 ]; then
+  exec "$rex" "$@"
+fi
+
+while :; do
+  run_child "$rex" "$@" || true
+  run_child sleep 15
+done

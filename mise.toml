@@ -1,0 +1,68 @@
+# Rex runs Lua 5.1; luarocks comes with the lua tool. Lua tools without a mise backend (luacheck,
+# busted) live in the project-local tree .luarocks, installed by `mise run setup`.
+[tools]
+lua = "5.1.5"
+stylua = "2.6.0"
+lua-language-server = "3.19.2"
+actionlint = "1.7.12"
+
+[env]
+_.path = ["{{config_root}}/.luarocks/bin"]
+
+[tasks.setup]
+description = "Install luacheck and busted into .luarocks"
+run = [
+  "luarocks --tree .luarocks install luacheck 1.2.0-1",
+  "luarocks --tree .luarocks install busted 2.3.0-1",
+]
+
+[tasks.fmt]
+description = "Format Lua files"
+run = "stylua rex_presets spec"
+
+[tasks.lint]
+description = "Check formatting, lint Lua and the workflows"
+run = [
+  "stylua --check rex_presets spec",
+  "luacheck rex_presets spec",
+  "actionlint",
+]
+
+[tasks.test]
+description = "Run busted specs"
+run = "if [ -d spec ]; then busted; else echo 'No specs yet.'; fi"
+
+[tasks.rex-check]
+description = "Verify preset registrations with the rex binary (no running server required)"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+if ! command -v rex >/dev/null 2>&1; then
+  echo 'Skipping rex-check: rex binary not found on PATH'
+  exit 0
+fi
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+shopt -s nullglob
+n=0
+{
+  printf 'package.path = "%s" .. package.path\n' "$PWD/?.lua;"
+  for f in rex_presets/*.lua; do
+    printf 'require("rex_presets.%s").setup()\n' "$(basename "$f" .lua)"
+    n=$((n + 1))
+  done
+} > "$dir/init.lua"
+json="$dir/check.json"
+if ! rex config check "$dir/init.lua" --json > "$json" || ! jq -er --argjson n "$n" '
+  select((.actions | length) == $n and .bindings == $n and (.diagnostics | length) == 0)
+  | "\(.actions | length) actions, \(.bindings) bindings, \(.diagnostics | length) diagnostics"
+' "$json"; then
+  echo "Expected $n actions, $n bindings, 0 diagnostics" >&2
+  cat "$json" >&2
+  exit 1
+fi
+'''
+
+[tasks.check]
+description = "Everything CI runs"
+depends = ["lint", "test"]
