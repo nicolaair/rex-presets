@@ -23,5 +23,6 @@ This repository ships reusable Lua 5.1 presets for the Rex terminal multiplexer.
 ## Conventions
 
 - Indent Lua with two spaces, use Unix line endings and keep lines within 100 columns. Write comments in English and explain why the code works that way.
+- Strings a Rex user sees inside the app (action titles, prompt titles and placeholders, toasts, action error messages) say "Presets" or name the feature, never "rex-presets". Keep "rex-presets" for the package, repo, formula, paths, service and log names.
 - Write docs and commits in English. Use `area: change` for commit subjects, for example `attention_next: skip idle panes`.
 - Keep commits and PRs free of agent co-authorship and generated-with footers.
