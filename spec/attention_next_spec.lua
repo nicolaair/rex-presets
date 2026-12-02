@@ -125,6 +125,20 @@ describe(ACTION, function()
     assert.is_nil(r:run(ACTION, target))
   end)
 
+  it("warns and uses the default ranking when configured states contain duplicates", function()
+    setup({ states = { "done", "blocked", "done" } })
+
+    assert.same({
+      {
+        level = "warn",
+        msg = "attention_next: duplicate attention state: done; using default states",
+      },
+    }, r.logs)
+    local blocked = r:run(ACTION, ctx)
+    assert.equal("block:blocked", blocked.block_id)
+    assert.equal("block:error", r:run(ACTION, blocked).block_id)
+  end)
+
   it("skips a session whose view cannot be read", function()
     local view = r.rex.call("session.view", { session_id = "session:1" })
     r:handle("session.view", function(params)
@@ -180,6 +194,36 @@ describe(ACTION, function()
       next_target
     )
     assert.equal("block:error", r:run(ACTION, next_target).block_id)
+  end)
+
+  it("treats done as unseen when the visits file is from another tracker run", function()
+    write_tracker()
+    assert.is_true(statefile.write(visits_path, {
+      version = 1,
+      run_id = "previous",
+      seen = { ["block:done"] = 2 },
+    }))
+    setup()
+
+    assert.same(
+      { session_id = "session:1", block_id = "block:done", unseen = true },
+      r:run(ACTION, ctx)
+    )
+  end)
+
+  it("treats re-armed done as unseen when its sequence is newer than the visit", function()
+    write_tracker()
+    assert.is_true(statefile.write(visits_path, {
+      version = 1,
+      run_id = "run",
+      seen = { ["block:done"] = 1 },
+    }))
+    setup()
+
+    assert.same(
+      { session_id = "session:1", block_id = "block:done", unseen = true },
+      r:run(ACTION, ctx)
+    )
   end)
 
   it("uses the plain cycle when the heartbeat is 100 seconds old", function()

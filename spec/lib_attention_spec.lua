@@ -10,7 +10,7 @@ describe("attention.rank", function()
     )
   end)
 
-  it("rejects empty lists, unknown states and non-lists", function()
+  it("rejects empty lists, unknown or duplicate states and non-lists", function()
     for _, states in ipairs({
       {},
       { "unknown" },
@@ -26,6 +26,10 @@ describe("attention.rank", function()
       assert.is_nil(rank)
       assert.is_string(msg)
     end
+
+    local rank, msg = attention.rank({ "done", "blocked", "done" })
+    assert.is_nil(rank)
+    assert.equal("duplicate attention state: done", msg)
   end)
 end)
 

@@ -9,7 +9,9 @@ local M = {}
 local ACTION = "attention_next"
 
 -- Jump across all sessions on this server. By default, blocked panes (questions can show a blue
--- dot on their tabs) come first, then error, then done, with the oldest report first in each state.
+-- dot on their tabs) come first, then error, then done (finished work the user has yet to see),
+-- with the oldest report first in each state. attention.next_after keeps the current pane on the
+-- list so repeated presses cycle through all entries.
 local DEFAULT_RANK = attention.rank({ "blocked", "error", "done" })
 
 local function save_visits(path, visits, data, targets, target, ctx)
@@ -21,6 +23,7 @@ local function save_visits(path, visits, data, targets, target, ctx)
       ids[#ids + 1] = candidate.block_id
     end
   end
+  -- The jump succeeds even if saving visits fails.
   statefile.write(path, attention.visit(visits, data, ids, live))
 end
 

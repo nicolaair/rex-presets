@@ -32,6 +32,9 @@ function M.rank(states)
     if not valid_states[state] then
       return nil, "unknown attention state: " .. state
     end
+    if rank[state] then
+      return nil, "duplicate attention state: " .. state
+    end
     rank[state] = position
   end
   return rank
