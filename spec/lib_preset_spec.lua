@@ -57,4 +57,28 @@ describe("preset", function()
       assert.equal("warn", r.logs[1].level)
     end)
   end
+
+  describe("unsupported", function()
+    local original
+
+    before_each(function()
+      original = preset.WINDOWS
+    end)
+
+    after_each(function()
+      preset.WINDOWS = original
+    end)
+
+    it("returns false without logging off Windows", function()
+      preset.WINDOWS = false
+      assert.is_false(preset.unsupported("test"))
+      assert.same({}, r.logs)
+    end)
+
+    it("warns and returns true on Windows", function()
+      preset.WINDOWS = true
+      assert.is_true(preset.unsupported("test"))
+      assert.same({ { level = "warn", msg = "test: Windows is not supported yet" } }, r.logs)
+    end)
+  end)
 end)

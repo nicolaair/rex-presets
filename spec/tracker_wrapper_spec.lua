@@ -16,12 +16,16 @@ local function mkdir(path)
   assert.equal(0, os.execute("mkdir -p " .. quote(path)))
 end
 
-local function stub_cli(path, marker, code)
+local function executable(path, contents)
   mkdir(path:match("^(.+)/[^/]+$"))
   local file = assert(io.open(path, "w"))
-  file:write("#!/bin/sh\nprintf '%s\\n' ", quote(marker), ' "$@"\nexit ', tostring(code or 0), "\n")
+  file:write("#!/bin/sh\n", contents)
   file:close()
   assert.equal(0, os.execute("chmod +x " .. quote(path)))
+end
+
+local function stub_cli(path, marker, code)
+  executable(path, "printf '%s\\n' " .. quote(marker) .. ' "$@"\nexit ' .. (code or 0) .. "\n")
 end
 
 describe("tracker wrapper", function()
@@ -134,6 +138,33 @@ describe("tracker wrapper", function()
     assert.equal("0", code)
   end)
 
+  it("fails for invalid REX_BIN even with a working Rex on PATH", function()
+    local path_dir = home .. "/path-bin"
+    stub_cli(path_dir .. "/rex", "fallback")
+    env.PATH = path_dir .. ":" .. path
+
+    local non_executable = home .. "/non-executable rex"
+    assert(io.open(non_executable, "w")):close()
+    for _, invalid in ipairs({ "missing-rex", non_executable }) do
+      env.REX_BIN = invalid
+      local result, code = invoke()
+      assert.equal("rex-presets-tracker: REX_BIN=" .. invalid .. " is not executable\n", result)
+      assert.equal("1", code)
+    end
+  end)
+
+  it("uses the not-found delay for invalid REX_BIN in loop mode", function()
+    local path_dir = home .. "/path-bin"
+    stub_cli(path_dir .. "/rex", "fallback", 1)
+    stub_cli(path_dir .. "/sleep", "sleep", 42)
+    env.PATH = path_dir .. ":" .. path
+    env.REX_BIN = "missing-rex"
+    env.REX_PRESETS_TRACKER_ONCE = "0"
+    local result, code = invoke()
+    assert.equal("rex-presets-tracker: REX_BIN=missing-rex is not executable\nsleep\n60\n", result)
+    assert.equal("1", code)
+  end)
+
   it("fails immediately when it cannot find rex in once mode", function()
     if
       output("PATH=" .. path .. " command -v rex") ~= ""
@@ -147,7 +178,7 @@ describe("tracker wrapper", function()
     assert.equal("1", code)
   end)
 
-  it("refuses remote sockets and accepts Unix sockets", function()
+  it("refuses remote sockets and accepts empty and Unix sockets", function()
     env.REX_BIN = home .. "/stub/rex"
     stub_cli(env.REX_BIN, "explicit")
     env.REX_SERVER = "ssh://host"
@@ -158,13 +189,65 @@ describe("tracker wrapper", function()
         .. "run the tracker on the server's host as the server's user\n",
       result
     )
-    for _, socket in ipairs({ "unix:///tmp/x.sock", "/tmp/x.sock" }) do
+    for _, socket in ipairs({ "", "unix:///tmp/x.sock", "/tmp/x.sock" }) do
       env.REX_SERVER = socket
       result, code = invoke()
       assert.equal(expected("explicit", root, home .. "/.local/state/rex-presets"), result)
       assert.equal("0", code)
     end
   end)
+
+  for _, phase in ipairs({ "rex", "sleep" }) do
+    for signal, code in pairs({ TERM = "143", INT = "130" }) do
+      it("exits with " .. code .. " and reaps " .. phase .. " on SIG" .. signal, function()
+        local path_dir = home .. "/path-bin"
+        local sleeper = [[
+printf '%s\n' "$$" > "$HOME/child.pid"
+exec /bin/sleep 3
+]]
+        if phase == "rex" then
+          executable(path_dir .. "/rex", sleeper)
+          executable(path_dir .. "/sleep", "exit 42\n")
+        else
+          executable(path_dir .. "/rex", "exit 7\n")
+          executable(path_dir .. "/sleep", '[ "$1" = 15 ] || exit 42\n' .. sleeper)
+        end
+        env.PATH = path_dir .. ":" .. path
+        env.REX_PRESETS_TRACKER_ONCE = "0"
+        env.SIGNAL = signal
+        env.WRAPPER = root .. "/" .. wrapper
+
+        -- Launch the wrapper in the foreground so the shell does not ignore SIGINT for it.
+        local launcher = home .. "/launcher"
+        executable(
+          launcher,
+          [[
+wrapper_pid=$$
+(
+  attempts=0
+  while [ ! -s "$HOME/child.pid" ] && [ "$attempts" -lt 100 ]; do
+    /bin/sleep 0.02
+    attempts=$((attempts + 1))
+  done
+  kill -s "$SIGNAL" "$wrapper_pid"
+) </dev/null >/dev/null 2>&1 &
+exec "$WRAPPER"
+]]
+        )
+        local _, status = invoke({ wrapper = launcher })
+        local child = assert(io.open(home .. "/child.pid"))
+        local pid = child:read("*l")
+        child:close()
+        assert.matches("^%d+$", pid)
+        local alive = os.execute("kill -0 " .. pid .. " 2>/dev/null") == 0
+        if alive then
+          os.execute("kill -KILL " .. pid .. " 2>/dev/null")
+        end
+        assert.is_false(alive)
+        assert.equal(code, status)
+      end)
+    end
+  end
 
   it("rejects extra arguments instead of forwarding a host selector", function()
     env.REX_BIN = home .. "/stub/rex"

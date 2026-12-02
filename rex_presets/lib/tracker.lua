@@ -34,7 +34,7 @@ function M.on_status(st, status)
   if entry and entry.state == status.state and entry.updated_at == status.updated_at then
     return false
   end
-  local seen = status.in_active_window and status.session_id == st.focus_session
+  local seen = status.in_active_window == true and status.session_id == st.focus_session
   arm(st, key, status, seen)
   return true
 end

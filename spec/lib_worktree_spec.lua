@@ -13,6 +13,11 @@ HEAD 012345
 branch refs/heads/feat/x
 locked because this directory moves
 
+worktree /Users/me/Projects/app.worktrees/missing
+HEAD 012345
+branch refs/heads/missing
+prunable gitdir file points to non-existent location
+
 worktree /Users/me/Projects/app.worktrees/detached
 HEAD 012345
 detached
@@ -90,13 +95,33 @@ describe("worktree", function()
     assert.is_nil(worktree.repo_root(root .. "/.git/modules/sub"))
   end)
 
-  it("parses main, linked, detached, and bare records", function()
+  it("parses main, locked, prunable, detached, and bare records", function()
     assert.same({
       { path = root, branch = "main", bare = false, detached = false },
-      { path = path .. " with spaces", branch = branch, bare = false, detached = false },
+      {
+        path = path .. " with spaces",
+        branch = branch,
+        bare = false,
+        detached = false,
+        locked = true,
+      },
+      {
+        path = root .. ".worktrees/missing",
+        branch = "missing",
+        bare = false,
+        detached = false,
+        prunable = true,
+      },
       { path = "/Users/me/Projects/app.worktrees/detached", bare = false, detached = true },
       { path = "/Users/me/Projects/bare.git", bare = true, detached = false },
     }, worktree.parse_porcelain(porcelain))
+  end)
+
+  it("parses locked and prunable flags without reasons", function()
+    local entries =
+      worktree.parse_porcelain("worktree /locked\nlocked\n\nworktree /missing\nprunable")
+    assert.is_true(entries[1].locked)
+    assert.is_true(entries[2].prunable)
   end)
 
   it("decodes Git's C-quoted worktree paths", function()
@@ -109,6 +134,10 @@ branch refs/heads/feat/x]])
     local entries = worktree.parse_porcelain(porcelain)
     assert.equal(path .. " with spaces", worktree.find(entries, branch))
     assert.is_nil(worktree.find(entries, "x"))
+  end)
+
+  it("does not return a path for a prunable worktree", function()
+    assert.is_nil((worktree.find(worktree.parse_porcelain(porcelain), "missing")))
   end)
 
   describe("locate", function()
@@ -135,6 +164,22 @@ branch refs/heads/feat/x]])
       assert.same({ nil, cwd .. " is not inside a git work tree" }, { worktree.locate(git, cwd) })
     end)
 
+    it("reports a timeout before interpreting rev-parse stderr", function()
+      script({ ["rev-parse"] = { result(1, "", "fatal: not a git repository", true) } })
+      assert.same({ nil, "git rev-parse timed out after 5 s" }, { worktree.locate(git, cwd) })
+    end)
+
+    it("returns trimmed stderr for a dubious-ownership refusal", function()
+      local refusal = "fatal: detected dubious ownership in repository at '" .. root .. "'"
+      script({ ["rev-parse"] = { result(128, "", " \n" .. refusal .. "\r\n") } })
+      assert.same({ nil, refusal }, { worktree.locate(git, cwd) })
+    end)
+
+    it("reports a rev-parse failure even when Git prints no stderr", function()
+      script({ ["rev-parse"] = { result(128) } })
+      assert.same({ nil, "git rev-parse failed" }, { worktree.locate(git, cwd) })
+    end)
+
     it("rejects a submodule common directory", function()
       script({ ["rev-parse"] = { result(0, path .. "\n" .. root .. "/.git/modules/sub\n") } })
       assert.same(
@@ -157,6 +202,15 @@ branch refs/heads/feat/x]])
       script({ ["check-ref-format"] = { result(0, branch .. "\n") } })
       assert.is_true(worktree.check_branch(git, path, branch))
       assert.same({ command(path, 5, "check-ref-format", "--branch", branch) }, r.execs)
+    end)
+
+    it("rejects @{-1} even when Git expands it to a valid branch", function()
+      script({ ["check-ref-format"] = { result(0, branch .. "\n") } })
+      assert.same(
+        { nil, "invalid branch name: @{-1}" },
+        { worktree.check_branch(git, path, "@{-1}") }
+      )
+      assert.same({ command(path, 5, "check-ref-format", "--branch", "@{-1}") }, r.execs)
     end)
 
     it("rejects empty names and names starting with a dash before calling Git", function()
@@ -211,6 +265,15 @@ branch refs/heads/feat/x]])
       assert.same({ list }, r.execs)
     end)
 
+    it("reports the missing worktree and stops before checking refs", function()
+      script({ worktree = { result(0, porcelain) } })
+      assert.same({
+        nil,
+        "worktree for missing is missing on disk; run git worktree prune",
+      }, { worktree.ensure(git, info, "missing", worktree.DEFAULT_TEMPLATE) })
+      assert.same({ list }, r.execs)
+    end)
+
     it("adds a worktree for an existing local branch", function()
       serve(result(0), nil, result(0))
       assert.same({ path = path, branch = branch, created = true }, ensure())
@@ -254,6 +317,18 @@ branch refs/heads/feat/x]])
       serve(result(1), result(128, "", "fatal: cannot read refs\n"), nil)
       assert.same({ nil, "fatal: cannot read refs" }, { ensure() })
       assert.same({ list, local_ref, remote_ref }, r.execs)
+    end)
+
+    it("returns a show-ref error without checking remotes or creating a branch", function()
+      serve(result(128, "", " \nfatal: cannot read local refs\r\n"))
+      assert.same({ nil, "fatal: cannot read local refs" }, { ensure() })
+      assert.same({ list, local_ref }, r.execs)
+    end)
+
+    it("does not treat a show-ref timeout with code 1 as a missing ref", function()
+      serve(result(1, "", "", true))
+      assert.same({ nil, "git show-ref timed out after 5 s" }, { ensure() })
+      assert.same({ list, local_ref }, r.execs)
     end)
   end)
 end)
