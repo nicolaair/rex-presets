@@ -7,8 +7,10 @@ local worktree = require("rex_presets.lib.worktree")
 local M = {}
 local ACTION = "agent_worktree"
 local DEFAULT_KEY = "alt+cmd+g"
-local DEFAULT_TIMEOUT = 20
-local MAX_TIMEOUT = 25
+-- Locate, branch validation, and three probes can take 5 * 5 s before add.
+-- Capping add at 15 s reduces the sum from 50 s to 40 s against Rex's 30 s limit.
+local MAX_TIMEOUT = 15
+local DEFAULT_TIMEOUT = MAX_TIMEOUT
 local DEFAULT_AGENTS = {
   { id = "claude", title = "Claude Code", command = "claude" },
   { id = "codex", title = "Codex", command = "codex" },
@@ -34,7 +36,13 @@ local function git_timeout(value)
     return value
   end
   if value ~= nil then
-    preset.warn(ACTION, "git_timeout must be positive and at most 25 seconds; using 20")
+    preset.warn(
+      ACTION,
+      ("git_timeout must be positive and at most %d seconds; using %d"):format(
+        MAX_TIMEOUT,
+        DEFAULT_TIMEOUT
+      )
+    )
   end
   return DEFAULT_TIMEOUT
 end
@@ -85,26 +93,7 @@ local function prompt_answer(value, reason)
   return value
 end
 
-local function choose_agent(agents, id, branch)
-  if id == nil then
-    if #agents == 1 then
-      return agents[1]
-    end
-    local items = {}
-    for index, agent in ipairs(agents) do
-      items[index] = {
-        id = agent.id,
-        title = agent.title,
-        subtitle = agent.command or "No command",
-        icon = agent.command and "code" or "terminal",
-      }
-    end
-    id = prompt_answer(rex.ui.pick({ title = "Agent for " .. branch, items = items }))
-    if id == nil then
-      return nil
-    end
-  end
-
+local function find_agent(agents, id)
   local ids = {}
   for index, agent in ipairs(agents) do
     if agent.id == id then
@@ -115,7 +104,39 @@ local function choose_agent(agents, id, branch)
   fail("unknown agent: " .. id .. " (available: " .. table.concat(ids, ", ") .. ")")
 end
 
+local function choose_agent(agents, branch)
+  if #agents == 1 then
+    return agents[1]
+  end
+  local items = {}
+  for index, agent in ipairs(agents) do
+    local command = nonempty_string(agent.command) and agent.command
+    items[index] = {
+      id = agent.id,
+      title = agent.title,
+      subtitle = command or "No command",
+      icon = command and "code" or "terminal",
+    }
+  end
+  local id = prompt_answer(rex.ui.pick({ title = "Agent for " .. branch, items = items }))
+  if id ~= nil then
+    return find_agent(agents, id)
+  end
+end
+
+local function window_label(branch)
+  local limit = 128
+  -- If the first excluded byte continues a UTF-8 character, exclude its lead byte too.
+  local next_byte = branch:byte(limit + 1)
+  while next_byte and next_byte >= 128 and next_byte < 192 do
+    limit = limit - 1
+    next_byte = branch:byte(limit + 1)
+  end
+  return branch:sub(1, limit)
+end
+
 local function run(ctx, args, opts)
+  args = args or {}
   local block_id = ctx.block_id
   if not block_id then
     local view = call.must(ACTION, "session.view", { session_id = ctx.session_id })
@@ -135,6 +156,7 @@ local function run(ctx, args, opts)
   if needs_prompt and type(rex.ui) ~= "table" then
     fail("this Rex has no prompts (rex.ui); pass branch= and agent= or update Rex")
   end
+  local agent = args.agent ~= nil and find_agent(opts.agents, args.agent)
 
   -- Rex prompts can only suspend the action when called outside pcall.
   local branch = args.branch
@@ -155,7 +177,7 @@ local function run(ctx, args, opts)
     fail(branch_error)
   end
 
-  local agent = choose_agent(opts.agents, args.agent, branch)
+  agent = agent or choose_agent(opts.agents, branch)
   if not agent then
     return nil
   end
@@ -166,8 +188,8 @@ local function run(ctx, args, opts)
 
   local window = tabs.open_after_current(ACTION, ctx, {
     cwd = result.path,
-    window_label = branch:sub(1, 128),
-    initial_input = agent.command and (agent.command .. "\r") or nil,
+    window_label = window_label(branch),
+    initial_input = nonempty_string(agent.command) and (agent.command .. "\r") or nil,
     select_delay = opts.select_delay,
   })
   return {

@@ -77,12 +77,12 @@ describe(ACTION, function()
     assert.same({ branch = "string?", agent = "string?" }, action.args)
   end)
 
-  it("creates a branch from both prompts and types the chosen command in the next tab", function()
+  it("prompts for both arguments when called with nil and types the chosen command", function()
     setup()
     r:answer("input", "  feat/x  ")
     r:answer("pick", "codex")
 
-    local result = r:run(ACTION, ctx)
+    local result = r.actions[ACTION].run(ctx, nil)
 
     local path = "/tmp/app.worktrees/feat-x"
     assert.same({
@@ -125,7 +125,7 @@ describe(ACTION, function()
     }, r.execs[2])
     assert.same({
       argv = { "git", "worktree", "add", "-b", "feat/x", path },
-      opts = { cwd = "/tmp/app", timeout = 20 },
+      opts = { cwd = "/tmp/app", timeout = 15 },
     }, r.execs[6])
     assert.same(
       { "window:1", "window:new1", "window:2" },
@@ -241,6 +241,29 @@ describe(ACTION, function()
     assert_no_window()
   end)
 
+  it("requires rex.ui with an explicit branch and several agents", function()
+    setup()
+    r.rex.ui = nil
+
+    assert.has_error(function()
+      r:run(ACTION, ctx, { branch = "x" })
+    end, "agent_worktree: this Rex has no prompts (rex.ui); pass branch= and agent= or update Rex")
+    assert.same({}, r.prompts)
+    assert.equal(1, #r.execs)
+    assert_no_window()
+  end)
+
+  it("uses the only agent without rex.ui when given an explicit branch", function()
+    setup({ agents = { { id = "custom", title = "Custom" } } })
+    r.rex.ui = nil
+
+    local result = r:run(ACTION, ctx, { branch = "x" })
+
+    assert.equal("x", result.branch)
+    assert.equal("custom", result.agent)
+    assert.same({}, r.prompts)
+  end)
+
   it("reports an unsupported branch prompt", function()
     setup()
     r:answer("input", nil, "unsupported")
@@ -283,14 +306,35 @@ describe(ACTION, function()
     assert.is_nil(session.windows[2].layout.options.initial_input)
   end)
 
-  it("lists configured IDs for an unknown explicit agent", function()
+  it("treats an empty command like the Shell agent in the picker and the new tab", function()
+    setup({
+      agents = {
+        { id = "empty", title = "Empty", command = "" },
+        { id = "shell", title = "Shell" },
+      },
+    })
+    r:answer("pick", "empty")
+
+    local result = r:run(ACTION, ctx, { branch = "x" })
+
+    assert.equal("empty", result.agent)
+    assert.same({
+      { id = "empty", title = "Empty", subtitle = "No command", icon = "terminal" },
+      { id = "shell", title = "Shell", subtitle = "No command", icon = "terminal" },
+    }, r.prompts[1].spec.items)
+    assert.is_nil(session.windows[2].layout.options.initial_input)
+    assert.same({}, r.logs)
+  end)
+
+  it("lists configured IDs for an unknown explicit agent before prompting for a branch", function()
     setup()
+    r:answer("input", "feat/x")
 
     assert.has_error(function()
-      r:run(ACTION, ctx, { branch = "feat/x", agent = "other" })
+      r:run(ACTION, ctx, { agent = "other" })
     end, "agent_worktree: unknown agent: other (available: claude, codex, shell)")
     assert.same({}, r.prompts)
-    assert.equal(2, #r.execs)
+    assert.equal(1, #r.execs)
     assert_no_window()
   end)
 
@@ -304,22 +348,63 @@ describe(ACTION, function()
     assert.equal(branch:sub(1, 128), session.windows[2].label)
   end)
 
-  it("warns and uses the default agents for an invalid list", function()
-    setup({ agents = { { id = "custom", title = "Custom", command = false } } })
-    r:answer("pick", "codex")
+  for _, case in ipairs({
+    { name = "an incomplete lead byte", prefix = string.rep("a", 127), suffix = "é" },
+    { name = "trailing continuation bytes", prefix = string.rep("a", 125), suffix = "🚀" },
+    {
+      name = "a complete character at byte 128",
+      prefix = string.rep("a", 126) .. "é",
+      suffix = "x",
+    },
+  }) do
+    it("keeps the window label valid UTF-8 with " .. case.name, function()
+      setup()
+      local branch = case.prefix .. case.suffix
 
-    local result = r:run(ACTION, ctx, { branch = "feat/x" })
+      local result = r:run(ACTION, ctx, { branch = branch, agent = "shell" })
 
-    assert.equal("codex", result.agent)
-    assert.equal(3, #r.prompts[1].spec.items)
-    assert.equal(1, #r.logs)
-    assert.equal("warn", r.logs[1].level)
-    assert.matches("agents", r.logs[1].msg)
-  end)
+      assert.equal(branch, result.branch)
+      assert.equal(case.prefix, session.windows[2].label)
+    end)
+  end
+
+  local custom = { id = "custom", title = "Custom" }
+  local other = { id = "other", title = "Other" }
+  for _, case in ipairs({
+    { name = "a non-table list", agents = false },
+    { name = "an empty list", agents = {} },
+    { name = "a list with a named key", agents = { custom, other = other } },
+    { name = "a list with a hole", agents = { custom, nil, other } },
+    { name = "a non-table agent", agents = { false } },
+    { name = "a missing ID", agents = { { title = "Custom" } } },
+    { name = "a missing title", agents = { { id = "custom" } } },
+    {
+      name = "a non-string command",
+      agents = { { id = "custom", title = "Custom", command = false } },
+    },
+    { name = "duplicate IDs", agents = { custom, { id = "custom", title = "Duplicate" } } },
+  }) do
+    it("warns and uses the default agents for " .. case.name, function()
+      setup({ agents = case.agents })
+      r:answer("pick", "codex")
+
+      local result = r:run(ACTION, ctx, { branch = "feat/x" })
+
+      assert.equal("codex", result.agent)
+      assert.same({
+        { id = "claude", title = "Claude Code", subtitle = "claude", icon = "code" },
+        { id = "codex", title = "Codex", subtitle = "codex", icon = "code" },
+        { id = "shell", title = "Shell", subtitle = "No command", icon = "terminal" },
+      }, r.prompts[1].spec.items)
+      assert.equal(1, #r.logs)
+      assert.equal("warn", r.logs[1].level)
+      assert.matches("agents", r.logs[1].msg)
+    end)
+  end
 
   it("uses the focused pane and forwards the configured Git options", function()
     ctx.block_id = nil
-    setup({ git = "/custom/git", path = "{root}/{branch}", git_timeout = 25 })
+    setup({ git = "/custom/git", path = "{root}/{branch}", git_timeout = 15 })
 
     local result = r:run(ACTION, ctx, { branch = "feat/x", agent = "shell" })
 
@@ -327,22 +412,24 @@ describe(ACTION, function()
     assert.equal("/tmp/app/focused", r.execs[1].opts.cwd)
     assert.same({
       argv = { "/custom/git", "worktree", "add", "-b", "feat/x", result.path },
-      opts = { cwd = "/tmp/app", timeout = 25 },
+      opts = { cwd = "/tmp/app", timeout = 15 },
     }, r.execs[6])
+    assert.same({}, r.logs)
   end)
 
   it("warns and falls back for invalid Git options", function()
-    setup({ git = false, path = "", git_timeout = 26 })
+    setup({ git = false, path = "", git_timeout = 16 })
 
     local result = r:run(ACTION, ctx, { branch = "feat/x", agent = "shell" })
 
     assert.equal("/tmp/app.worktrees/feat-x", result.path)
     assert.equal("git", r.execs[6].argv[1])
-    assert.equal(20, r.execs[6].opts.timeout)
+    assert.equal(15, r.execs[6].opts.timeout)
     assert.equal(3, #r.logs)
     for _, log in ipairs(r.logs) do
       assert.equal("warn", log.level)
     end
+    assert.matches("git_timeout must be positive and at most 15 seconds; using 15", r.logs[3].msg)
   end)
 
   it("warns and uses the default binding and delay for invalid option types", function()
