@@ -308,4 +308,17 @@ describe(ACTION, function()
     assert.same({}, r.queued)
     assert.is_nil(statefile.read(visits_path))
   end)
+
+  it("registers nothing and warns on a Windows server", function()
+    local lib = require("rex_presets.lib.preset")
+    local original = lib.WINDOWS
+    lib.WINDOWS = true
+    assert.equal(preset, preset.setup())
+    lib.WINDOWS = original
+    assert.same({}, r.actions)
+    assert.same({}, r.bindings)
+    assert.same({
+      { level = "warn", msg = ACTION .. ": Windows is not supported yet" },
+    }, r.logs)
+  end)
 end)

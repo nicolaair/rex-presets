@@ -28,6 +28,9 @@ local function save_visits(path, visits, data, targets, target, ctx)
 end
 
 function M.setup(opts)
+  if preset.unsupported(ACTION) then
+    return M
+  end
   if opts ~= nil and type(opts) ~= "table" then
     preset.warn(ACTION, "options must be a table; using defaults")
     opts = nil
