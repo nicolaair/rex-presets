@@ -4,7 +4,7 @@ This repository ships reusable Lua 5.1 presets for the Rex terminal multiplexer.
 
 ## Layout
 
-- `rex_presets/` contains the preset modules. Keep preset logic in pure functions in `rex_presets/lib/`.
+- `rex_presets/` contains the preset modules.
 - `spec/` contains busted specs. Shared fakes live in `spec/support/`.
 - `.github/workflows/` runs `mise run check` and updates the Homebrew tap for release tags.
 
@@ -13,11 +13,17 @@ This repository ships reusable Lua 5.1 presets for the Rex terminal multiplexer.
 - Return a module table that exports `setup(opts)`. Register actions and bindings in `setup` and return the module table.
 - Use the default key if `opts.key` is absent, use a custom key if supplied, and skip the binding if `opts.key` is `false`. Preserve action names so existing user bindings keep working.
 - Call `rex.call`, `rex.exec` and `rex.client.queue` only inside action callbacks. Rex adds the global `rex` table to Lua 5.1.
+- Put preset logic in pure functions in `rex_presets/lib/` and test them in `spec/`.
+- Use `lib/call.lua` for server API calls. Use `must` for required calls and `try` for optional data.
+- Keep `setup` non-throwing. Warn through `lib/preset.lua` on invalid options and use the defaults.
+- Keep `pcall` off any code path that reaches `rex.ui` so prompts can suspend the action.
+- List every preset in `spec/smoke_spec.lua`.
+- Add a line to `CHANGELOG.md` for every user-visible change.
 
 ## Checks
 
 - Tools and tasks are in `mise.toml`. Once per clone: `mise install && mise run setup` (luacheck and busted go to `.luarocks/`).
-- `mise run check` runs what CI runs: StyLua, luacheck, actionlint and busted specs. `mise run fmt` formats.
+- `mise run check` runs the CI checks (StyLua, luacheck, actionlint, busted specs and release script tests). `mise run fmt` formats Lua.
 - `mise run rex-check` loads every preset into a scratch config and asserts one action and one binding per preset and zero diagnostics. The check runs with the `rex` CLI and `jq` without a running Rex server.
 
 ## Conventions
