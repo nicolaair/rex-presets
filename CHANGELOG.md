@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - `require("rex_presets").setup` enables presets by name and group.
-- The `rex-presets` command lists presets and groups and adds or removes them in the Rex config.
+- The `rex-presets` command lists presets and groups and adds or removes them in the Rex config, honoring `REX_CONFIG`.
 
 ## [0.2.0] - 2026-12-03
 
