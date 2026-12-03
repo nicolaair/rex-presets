@@ -218,6 +218,8 @@ exec /bin/sleep 3
         env.WRAPPER = root .. "/" .. wrapper
 
         -- Launch the wrapper in the foreground so the shell does not ignore SIGINT for it.
+        -- The watcher waits up to 10 s for the child: under a parallel lint run the wrapper can
+        -- take over 2 s to start it, and an early signal leaves no child.pid to check.
         local launcher = home .. "/launcher"
         executable(
           launcher,
@@ -225,7 +227,7 @@ exec /bin/sleep 3
 wrapper_pid=$$
 (
   attempts=0
-  while [ ! -s "$HOME/child.pid" ] && [ "$attempts" -lt 100 ]; do
+  while [ ! -s "$HOME/child.pid" ] && [ "$attempts" -lt 500 ]; do
     /bin/sleep 0.02
     attempts=$((attempts + 1))
   done
