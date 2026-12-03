@@ -251,13 +251,27 @@ fi
   fi
 } > "$tmp"
 
+# Show the config path the way the user is likely to type it.
+case "$target" in
+  "$HOME"/*) shown="~${target#"$HOME"}" ;;
+  *) shown=$target ;;
+esac
+
 if [ -f "$target" ] && cmp -s "$target" "$tmp"; then
+  printf 'Nothing changed in %s\n' "$shown"
   exit 0
 fi
 mv -f "$tmp" "$target"
 
+case "$command" in
+  add) printf 'Enabled %s in %s\n' "$requested" "$shown" ;;
+  remove) printf 'Removed %s from %s\n' "$requested" "$shown" ;;
+esac
+
 if [ "$reload" = true ]; then
-  if ! command -v rex >/dev/null 2>&1 || ! rex config reload >/dev/null 2>&1; then
+  if command -v rex >/dev/null 2>&1 && rex config reload >/dev/null 2>&1; then
+    printf '%s\n' 'Reloaded the Rex config'
+  else
     printf '%s\n' 'rex-presets: run rex config reload later' >&2
   fi
 fi

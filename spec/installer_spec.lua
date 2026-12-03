@@ -161,12 +161,19 @@ describe("rex-presets CLI", function()
     edit({ "add", "agents" })
     local result, code = invoke({ "add", "agents", "--config", config })
     assert.equal("0", code)
-    assert.equal("", result)
+    assert.matches("^Nothing changed in [^\n]+\n$", result)
     assert.is_nil(io.open(home .. "/reload.log", "r"))
     result, code = invoke({ "add", "editing", "--config", config })
     assert.equal("0", code)
-    assert.equal("rex-presets: run rex config reload later\n", result)
+    assert.matches(
+      "^Enabled editing in [^\n]+\nrex%-presets: run rex config reload later\n$",
+      result
+    )
     assert.equal("config\nreload\n", read(home .. "/reload.log"))
+    write(stub, "#!/bin/sh\nexit 0\n")
+    result, code = invoke({ "remove", "editing", "--config", config })
+    assert.equal("0", code)
+    assert.matches("^Removed editing from [^\n]+\nReloaded the Rex config\n$", result)
   end)
 
   it("exits successfully with a reload hint when rex is missing", function()
@@ -176,7 +183,10 @@ describe("rex-presets CLI", function()
     end
     local result, code = invoke({ "add", "agents", "--config", config })
     assert.equal("0", code)
-    assert.equal("rex-presets: run rex config reload later\n", result)
+    assert.matches(
+      "^Enabled agents in [^\n]+\nrex%-presets: run rex config reload later\n$",
+      result
+    )
     assert.equal(block({ "agents" }), read(config))
   end)
 
