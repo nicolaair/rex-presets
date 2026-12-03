@@ -18,13 +18,13 @@ run = [
 
 [tasks.fmt]
 description = "Format Lua files"
-run = "stylua rex_presets spec"
+run = "stylua rex_presets.lua rex_presets spec"
 
 [tasks.lint]
 description = "Check formatting, lint Lua and the workflows"
 run = [
-  "stylua --check rex_presets spec",
-  "luacheck rex_presets spec",
+  "stylua --check rex_presets.lua rex_presets spec",
+  "luacheck rex_presets.lua rex_presets spec",
   "actionlint",
 ]
 
@@ -57,13 +57,15 @@ counts=$(lua -e '
 read -r actions bindings <<< "$counts"
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
-shopt -s nullglob
-{
-  printf 'package.path = "%s" .. package.path\n' "$PWD/?.lua;"
-  for f in rex_presets/*.lua; do
-    printf 'require("rex_presets.%s").setup()\n' "$(basename "$f" .lua)"
-  done
-} > "$dir/init.lua"
+lua -e '
+  local quoted = {}
+  for index, name in ipairs(require("rex_presets.lib.registry").names) do
+    quoted[index] = string.format("%q", name)
+  end
+  local path = string.format("%q", os.getenv("PWD") .. "/?.lua;")
+  print("package.path = " .. path .. " .. package.path")
+  print("require(\"rex_presets\").setup({ " .. table.concat(quoted, ", ") .. " })")
+' > "$dir/init.lua"
 json="$dir/check.json"
 if ! rex config check "$dir/init.lua" --json > "$json" || ! jq -er \
   --argjson actions "$actions" --argjson bindings "$bindings" '

@@ -81,10 +81,15 @@ assert_formula_line() {
 assert_formula_line "  url \"https://github.com/nicolaair/rex-presets/archive/refs/tags/v$version.tar.gz\""
 assert_formula_line "  sha256 \"$sha\""
 assert_formula_line '    pkgshare.install "rex_presets"'
+assert_formula_line '    pkgshare.install "rex_presets.lua"'
 assert_formula_line '    bin.install "bin/rex-presets-tracker"'
+assert_formula_line '    bin.install "bin/rex-presets"'
+assert_formula_line '    assert_path_exists pkgshare/"rex_presets.lua"'
 assert_formula_line '    assert_path_exists pkgshare/"rex_presets/lib/client.lua"'
 assert_formula_line '    assert_path_exists pkgshare/"rex_presets/scripts/attention_tracker.lua"'
 assert_formula_line '    assert_predicate bin/"rex-presets-tracker", :executable?'
+assert_formula_line '    assert_predicate bin/"rex-presets", :executable?'
+assert_formula_line '    system bin/"rex-presets", "list"'
 printf '%s\n' 'ok - formula has the release archive, checksum, install and test paths'
 
 service=$(printf '%s\n' "$formula" | awk '
@@ -99,8 +104,8 @@ expected_service='    run [opt_bin/"rex-presets-tracker"]
 [ "$service" = "$expected_service" ] || fail 'expected exactly the four portable service settings'
 printf '%s\n' 'ok - service block has exactly run, keep_alive, log_path and error_log_path'
 
-assert_formula_line '      package.path = "#{opt_pkgshare}/?.lua;" .. package.path'
-assert_formula_line '      require("rex_presets.tab_after_current").setup()'
+assert_formula_line '      Enable presets with `rex-presets add agents typography`.'
+assert_formula_line '      Run `rex-presets list` to see available presets and groups.'
 assert_formula_line '      For unseen-first `alt+cmd+.`, run: brew services start rex-presets'
 assert_formula_line '      Run the tracker on the same machine and as the same user as the Rex server'
 linux_caveat='On Linux the service is a systemd user unit; to keep it running while you are logged out, run: loginctl enable-linger $USER'
