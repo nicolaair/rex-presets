@@ -20,6 +20,21 @@ describe("preset", function()
     assert.same({}, r.logs)
   end)
 
+  it("passes binding arguments only when provided", function()
+    local calls = {}
+    r.rex.bind = function(...)
+      calls[#calls + 1] = { n = select("#", ...), ... }
+    end
+
+    preset.bind("test", nil, "cmd+t", "test_action", { data = "—" })
+    preset.bind("test", nil, "cmd+t", "test_action", nil)
+
+    assert.same({
+      { "cmd+t", "test_action", { data = "—" }, n = 3 },
+      { "cmd+t", "test_action", n = 2 },
+    }, calls)
+  end)
+
   it("skips a binding for false", function()
     preset.bind("test", false, "cmd+t", "test_action")
     assert.same({}, r.bindings)

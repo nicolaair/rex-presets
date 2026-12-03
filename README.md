@@ -1,8 +1,16 @@
 # rex-presets
 
-Presets for [Rex](https://www.superlogical.com/rex) by Superlogical: actions and keys for the Rex apps, run by the Rex server. They open a tab after the current one, jump to the pane that needs attention, and start an agent in a new Git worktree.
+Presets for [Rex](https://www.superlogical.com/rex) by Superlogical: actions and keys for the Rex apps, run by the Rex server.
 
 Rex is in beta. This repository has no Rex code; you need your own Rex install.
+
+| Preset | Default key | What it does |
+| --- | --- | --- |
+| [`tab_after_current`](#new-tab-after-current) | `cmd+t` | Opens a shell tab after the current tab. |
+| [`attention_next`](#next-pane-needing-attention) | `alt+cmd+.` | Cycles through panes that need attention. |
+| [`agent_worktree`](#agent-in-a-git-worktree) | `alt+cmd+g` | Starts an agent in a Git worktree. |
+| [`clear_screen`](#clear-screen) | `cmd+l` | Clears the screen and scrollback of the focused pane. |
+| [`typography`](#typography) | `alt+shift+-` | Types characters that Option-as-Alt swallows, “—” by default. |
 
 ## Requirements
 
@@ -21,9 +29,11 @@ Enable the presets you want in the server's `init.lua` (usually `~/.config/rex/i
 require("rex_presets.tab_after_current").setup()
 require("rex_presets.attention_next").setup()
 require("rex_presets.agent_worktree").setup()
+require("rex_presets.clear_screen").setup()
+require("rex_presets.typography").setup()
 ```
 
-Every `setup` takes `key` (a key string, or `false` for no binding) and `select_delay` (seconds to wait before the app shows the tab, default `0.15`, `0` to skip).
+Single-key presets take `key` (a key string, or `false` for no binding). `tab_after_current`, `attention_next` and `agent_worktree` take `select_delay` (seconds to wait before the app shows the tab, default `0.15`, `0` to skip).
 
 ## New tab after current
 
@@ -68,9 +78,21 @@ rex do agent_worktree branch=feat/x agent=codex
 
 A new branch starts from the current HEAD when no local or remote branch matches. If a worktree's directory was deleted, run `git worktree prune`.
 
+## Clear screen
+
+`clear_screen` binds `cmd+l` to clear the screen and scrollback of the focused pane.
+
+## Typography
+
+`typography` binds `alt+shift+-` to type an em dash (`—`) when Rex uses Option as Alt. Entries in `chars` add or replace bindings. Set a key's value to `false` to drop that binding.
+
+```lua
+require("rex_presets.typography").setup({ chars = { ["alt+-"] = "–", ["alt+;"] = "…" } })
+```
+
 ## Other keys
 
-`cmd` is the same as `super`. To bind a second key, call `rex.bind` with the action name.
+`cmd` is the same as `super`. To bind a second key for a preset in the table above, pass the action it binds and any required arguments to `rex.bind`.
 
 ```lua
 rex.bind("ctrl+shift+t", "tab_new_after_current")
@@ -78,7 +100,7 @@ rex.bind("ctrl+shift+t", "tab_new_after_current")
 
 ## Contributing
 
-See [AGENTS.md](AGENTS.md). A plain `vX.Y.Z` tag publishes a release; pre-release tags do not.
+Add your own preset by following [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

@@ -44,23 +44,33 @@ if ! command -v rex >/dev/null 2>&1; then
   echo 'Skipping rex-check: rex binary not found on PATH'
   exit 0
 fi
+counts=$(lua -e '
+  local actions, bindings = 0, 0
+  for _, preset in pairs(require("spec.support.presets")) do
+    actions = actions + #preset.actions
+    for _ in pairs(preset.keys) do
+      bindings = bindings + 1
+    end
+  end
+  print(actions, bindings)
+')
+read -r actions bindings <<< "$counts"
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 shopt -s nullglob
-n=0
 {
   printf 'package.path = "%s" .. package.path\n' "$PWD/?.lua;"
   for f in rex_presets/*.lua; do
     printf 'require("rex_presets.%s").setup()\n' "$(basename "$f" .lua)"
-    n=$((n + 1))
   done
 } > "$dir/init.lua"
 json="$dir/check.json"
-if ! rex config check "$dir/init.lua" --json > "$json" || ! jq -er --argjson n "$n" '
-  select((.actions | length) == $n and .bindings == $n and (.diagnostics | length) == 0)
+if ! rex config check "$dir/init.lua" --json > "$json" || ! jq -er \
+  --argjson actions "$actions" --argjson bindings "$bindings" '
+  select((.actions | length) == $actions and .bindings == $bindings and (.diagnostics | length) == 0)
   | "\(.actions | length) actions, \(.bindings) bindings, \(.diagnostics | length) diagnostics"
 ' "$json"; then
-  echo "Expected $n actions, $n bindings, 0 diagnostics" >&2
+  echo "Expected $actions actions, $bindings bindings, 0 diagnostics" >&2
   cat "$json" >&2
   exit 1
 fi

@@ -1,10 +1,5 @@
 local fake_rex = require("support.fake_rex")
-
-local PRESETS = {
-  tab_after_current = { action = "tab_new_after_current", key = "cmd+t" },
-  attention_next = { action = "attention_next", key = "alt+cmd+." },
-  agent_worktree = { action = "agent_worktree", key = "alt+cmd+g" },
-}
+local PRESETS = require("support.presets")
 
 for name, preset in pairs(PRESETS) do
   describe(name, function()
@@ -15,27 +10,40 @@ for name, preset in pairs(PRESETS) do
       module = require("rex_presets." .. name)
     end)
 
-    it("registers exactly the expected action", function()
+    it("registers exactly the expected actions", function()
       module.setup()
-      local action = r.actions[preset.action]
-      assert.is_table(action)
-      assert.same({ [preset.action] = action }, r.actions)
+      local expected = {}
+      for _, action_name in ipairs(preset.actions) do
+        local action = r.actions[action_name]
+        assert.is_table(action)
+        expected[action_name] = action
+      end
+      assert.same(expected, r.actions)
     end)
 
-    it("registers exactly one binding with the default key", function()
+    it("binds exactly the default keys to the expected actions", function()
       module.setup()
-      assert.same({ { key = preset.key, action = preset.action } }, r.bindings)
+      local bindings = {}
+      for _, binding in ipairs(r.bindings) do
+        assert.is_nil(bindings[binding.key], "Duplicate binding for " .. binding.key)
+        assert.is_string(binding.action)
+        bindings[binding.key] = binding.action
+      end
+      assert.same(preset.keys, bindings)
     end)
 
-    it("binds a custom key", function()
-      module.setup({ key = "ctrl+x" })
-      assert.same({ { key = "ctrl+x", action = preset.action } }, r.bindings)
-    end)
+    local default_key, default_action = next(preset.keys)
+    if #preset.actions == 1 and default_key and next(preset.keys, default_key) == nil then
+      it("binds a custom key", function()
+        module.setup({ key = "ctrl+x" })
+        assert.same({ { key = "ctrl+x", action = default_action } }, r.bindings)
+      end)
 
-    it("skips binding when the key is false", function()
-      module.setup({ key = false })
-      assert.same({}, r.bindings)
-    end)
+      it("skips binding when the key is false", function()
+        module.setup({ key = false })
+        assert.same({}, r.bindings)
+      end)
+    end
 
     it("returns the module from setup", function()
       assert.equal(module, module.setup())
