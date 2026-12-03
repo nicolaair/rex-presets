@@ -20,7 +20,7 @@ This repository ships reusable Lua 5.1 presets for the Rex terminal multiplexer.
 - Use `lib/call.lua` for server API calls. Use `must` for required calls and `try` for optional data.
 - Keep `setup` non-throwing. Warn through `lib/preset.lua` on invalid options and use the defaults.
 - Keep `pcall` off any code path that reaches `rex.ui` so prompts can suspend the action.
-- List every preset in `spec/smoke_spec.lua`.
+- Follow [CONTRIBUTING.md](CONTRIBUTING.md) to add a preset and list it in [spec/support/presets.lua](spec/support/presets.lua).
 - Add a line to `CHANGELOG.md` for every user-visible change.
 
 ## Checks

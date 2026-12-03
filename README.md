@@ -1,8 +1,14 @@
 # rex-presets
 
-Presets for [Rex](https://www.superlogical.com/rex) by Superlogical: actions and keys for the Rex apps, run by the Rex server. They open a tab after the current one, jump to the pane that needs attention, and start an agent in a new Git worktree.
+Presets for [Rex](https://www.superlogical.com/rex) by Superlogical: actions and keys for the Rex apps, run by the Rex server.
 
 Rex is in beta. This repository has no Rex code; you need your own Rex install.
+
+| Preset | Default key | What it does |
+| --- | --- | --- |
+| [`tab_after_current`](#new-tab-after-current) | `cmd+t` | Opens a shell tab after the current tab. |
+| [`attention_next`](#next-pane-needing-attention) | `alt+cmd+.` | Cycles through panes that need attention. |
+| [`agent_worktree`](#agent-in-a-git-worktree) | `alt+cmd+g` | Starts an agent in a Git worktree. |
 
 ## Requirements
 
@@ -78,7 +84,7 @@ rex.bind("ctrl+shift+t", "tab_new_after_current")
 
 ## Contributing
 
-See [AGENTS.md](AGENTS.md). A plain `vX.Y.Z` tag publishes a release; pre-release tags do not.
+Add your own preset by following [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
