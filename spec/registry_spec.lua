@@ -17,16 +17,17 @@ end
 local function assert_unique(field, label, normalize)
   local owners = {}
   for name, preset in pairs(PRESETS) do
-    local value = preset[field]
-    if normalize then
-      value = normalize(value)
+    for _, value in ipairs(preset[field]) do
+      if normalize then
+        value = normalize(value)
+      end
+      local owner = owners[value]
+      assert(
+        not owner,
+        owner and string.format("Duplicate %s %q for %s and %s", label, value, owner, name)
+      )
+      owners[value] = name
     end
-    local owner = owners[value]
-    assert(
-      not owner,
-      owner and string.format("Duplicate %s %q for %s and %s", label, value, owner, name)
-    )
-    owners[value] = name
   end
 end
 
@@ -74,11 +75,14 @@ describe("preset registry", function()
   end)
 
   it("has unique action names", function()
-    assert_unique("action", "action name")
+    assert_unique("actions", "action name")
   end)
 
-  it("has unique default keys", function()
-    assert_unique("key", "default key", canonical_key)
+  it("has at least one default key per preset and no duplicate keys", function()
+    for name, preset in pairs(PRESETS) do
+      assert(#preset.keys > 0, "Missing default keys for " .. name)
+    end
+    assert_unique("keys", "default key", canonical_key)
   end)
 
   it("lists each preset in the README table", function()

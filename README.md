@@ -9,6 +9,8 @@ Rex is in beta. This repository has no Rex code; you need your own Rex install.
 | [`tab_after_current`](#new-tab-after-current) | `cmd+t` | Opens a shell tab after the current tab. |
 | [`attention_next`](#next-pane-needing-attention) | `alt+cmd+.` | Cycles through panes that need attention. |
 | [`agent_worktree`](#agent-in-a-git-worktree) | `alt+cmd+g` | Starts an agent in a Git worktree. |
+| [`clear_screen`](#clear-screen) | `cmd+l` | Clears the screen and scrollback of the focused pane. |
+| [`typography`](#typography) | `alt+shift+-` | Types characters that Option-as-Alt swallows, “—” by default. |
 
 ## Requirements
 
@@ -27,9 +29,11 @@ Enable the presets you want in the server's `init.lua` (usually `~/.config/rex/i
 require("rex_presets.tab_after_current").setup()
 require("rex_presets.attention_next").setup()
 require("rex_presets.agent_worktree").setup()
+require("rex_presets.clear_screen").setup()
+require("rex_presets.typography").setup()
 ```
 
-Every `setup` takes `key` (a key string, or `false` for no binding) and `select_delay` (seconds to wait before the app shows the tab, default `0.15`, `0` to skip).
+Single-key presets take `key` (a key string, or `false` for no binding). `tab_after_current`, `attention_next` and `agent_worktree` take `select_delay` (seconds to wait before the app shows the tab, default `0.15`, `0` to skip).
 
 ## New tab after current
 
@@ -73,6 +77,18 @@ rex do agent_worktree branch=feat/x agent=codex
 | `agents` | ids `claude`, `codex`, `shell` | List of `{ id, title, command }` with unique `id`. No or empty `command` types nothing. One entry skips the picker. |
 
 A new branch starts from the current HEAD when no local or remote branch matches. If a worktree's directory was deleted, run `git worktree prune`.
+
+## Clear screen
+
+`clear_screen` binds `cmd+l` to clear the screen and scrollback of the focused pane.
+
+## Typography
+
+`typography` binds `alt+shift+-` to type an em dash (`—`) when Rex uses Option as Alt. Entries in `chars` add or replace bindings. Set a key's value to `false` to drop that binding.
+
+```lua
+require("rex_presets.typography").setup({ chars = { ["alt+-"] = "–", ["alt+;"] = "…" } })
+```
 
 ## Other keys
 

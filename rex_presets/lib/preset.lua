@@ -18,7 +18,7 @@ function M.unsupported(label)
   return false
 end
 
-function M.bind(label, key, default_key, action)
+function M.bind(label, key, default_key, action, args)
   if key == false then
     return
   end
@@ -26,7 +26,11 @@ function M.bind(label, key, default_key, action)
     M.warn(label, "key must be a string or false; using " .. default_key)
     key = nil
   end
-  rex.bind(key or default_key, action)
+  if args == nil then
+    rex.bind(key or default_key, action)
+  else
+    rex.bind(key or default_key, action, args)
+  end
 end
 
 function M.delay(label, value)
