@@ -203,7 +203,8 @@ describe("tracker wrapper", function()
         local path_dir = home .. "/path-bin"
         local sleeper = [[
 printf '%s\n' "$$" > "$HOME/child.pid"
-exec /bin/sleep 3
+kill -s "$SIGNAL" "$(cat "$HOME/wrapper.pid")"
+exec /bin/sleep 30
 ]]
         if phase == "rex" then
           executable(path_dir .. "/rex", sleeper)
@@ -217,22 +218,13 @@ exec /bin/sleep 3
         env.SIGNAL = signal
         env.WRAPPER = root .. "/" .. wrapper
 
-        -- Launch the wrapper in the foreground so the shell does not ignore SIGINT for it.
-        -- The watcher waits up to 10 s for the child: under a parallel lint run the wrapper can
-        -- take over 2 s to start it, and an early signal leaves no child.pid to check.
+        -- Write the wrapper PID before exec and run it in the foreground so SIGINT is delivered.
+        -- The child writes its PID before signaling so the test can check that it was reaped.
         local launcher = home .. "/launcher"
         executable(
           launcher,
           [[
-wrapper_pid=$$
-(
-  attempts=0
-  while [ ! -s "$HOME/child.pid" ] && [ "$attempts" -lt 500 ]; do
-    /bin/sleep 0.02
-    attempts=$((attempts + 1))
-  done
-  kill -s "$SIGNAL" "$wrapper_pid"
-) </dev/null >/dev/null 2>&1 &
+printf '%s\n' "$$" > "$HOME/wrapper.pid"
 exec "$WRAPPER"
 ]]
         )
