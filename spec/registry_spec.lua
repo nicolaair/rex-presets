@@ -1,17 +1,41 @@
 local lfs = require("lfs")
 local PRESETS = require("support.presets")
 
--- Rex treats cmd, super and win as one modifier, so "super+t" clashes with "cmd+t". Parts are
--- also sorted, so a key written in another order counts as the same key.
-local ALIASES = { super = "cmd", win = "cmd" }
+local MODIFIERS =
+  { cmd = "cmd", super = "cmd", win = "cmd", alt = "alt", ctrl = "ctrl", shift = "shift" }
 
-local function canonical_key(key)
-  local parts = {}
-  for part in key:lower():gmatch("[^+]+") do
-    parts[#parts + 1] = ALIASES[part] or part
+local function trim(value)
+  return value:match("^%s*(.-)%s*$")
+end
+
+local function canonical_key(binding, name)
+  binding = trim(binding:lower())
+  local modifiers, key = binding:match("^(.*)%+([^+]*)$")
+  -- A trailing plus is itself the key, as in cmd++.
+  if key == "" then
+    key = "+"
+    modifiers = modifiers:gsub("%+%s*$", "")
+  end
+  key = trim(key or binding)
+  local parts = { key }
+  local seen = { [key] = true }
+  for part in (modifiers or ""):gmatch("[^+]+") do
+    local modifier = trim(part)
+    local canonical = MODIFIERS[modifier]
+    if not canonical then
+      error(string.format("Invalid modifier %q in default key for %s", modifier, name), 0)
+    end
+    if not seen[canonical] then
+      seen[canonical] = true
+      parts[#parts + 1] = canonical
+    end
   end
   table.sort(parts)
   return table.concat(parts, "+")
+end
+
+local function non_empty_string(value)
+  return type(value) == "string" and value ~= ""
 end
 
 local function assert_unique(owners, label, value, name)
@@ -23,26 +47,62 @@ local function assert_unique(owners, label, value, name)
   owners[value] = name
 end
 
+local function heading_slug(heading)
+  return heading
+    :gsub("%s+#+%s*$", "")
+    :gsub("%s+$", "")
+    :lower()
+    :gsub("%p", function(mark)
+      return (mark == "-" or mark == "_") and mark or ""
+    end)
+    :gsub("%s", "-")
+end
+
 local function readme_presets()
   local readme = assert(io.open("README.md", "r"))
-  local names = {}
+  local rows, headings = {}, {}
   local in_table = false
   for line in readme:lines() do
-    if in_table then
-      if not line:match("^%s*|") then
-        break
-      end
-      local name = line:match("^%s*|%s*%[`([^`]+)`%]%(#[^)]+%)%s*|")
+    local heading = line:match("^%s*#+%s+(.+)$")
+    if heading then
+      headings[heading_slug(heading)] = true
+    end
+
+    if in_table and line:match("^%s*|") then
+      local name, anchor, key = line:match("^%s*|%s*%[`([^`]+)`%]%(#([^)]+)%)%s*|%s*([^|]-)%s*|")
       if name then
-        names[name] = true
+        rows[name] = { anchor = anchor, key = key }
       end
-    elseif line:match("^%s*|%s*Preset%s*|%s*Default key%s*|%s*What it does%s*|%s*$") then
-      in_table = true
+    else
+      in_table = line:match("^%s*|%s*Preset%s*|%s*Default key%s*|%s*What it does%s*|%s*$") ~= nil
     end
   end
   readme:close()
-  return names
+  return rows, headings
 end
+
+describe("canonical_key", function()
+  it("keeps a trailing plus as the key", function()
+    assert.equal("++cmd", canonical_key("cmd++"))
+    assert.equal("+", canonical_key("+"))
+  end)
+
+  it("trims parts, folds modifier aliases and removes repeats", function()
+    assert.equal(
+      "alt+cmd+ctrl+shift+t",
+      canonical_key(" WIN + shift + Super + ctrl + alt + CMD + T ")
+    )
+    assert.equal("++cmd", canonical_key(" cmd + super + + "))
+  end)
+
+  it("reports unsupported modifiers with the preset name", function()
+    for _, modifier in ipairs({ "option", "control", "opt", "meta" }) do
+      assert.has_error(function()
+        canonical_key(modifier .. "+t", "example")
+      end, string.format("Invalid modifier %q in default key for example", modifier))
+    end
+  end)
+end)
 
 describe("preset registry", function()
   it("matches the top-level preset modules", function()
@@ -66,6 +126,30 @@ describe("preset registry", function()
     end
   end)
 
+  it("lists own actions and maps at least one default key to a target", function()
+    for name, preset in pairs(PRESETS) do
+      local actions = preset.actions
+      local action_list_error = name .. " needs an actions list of non-empty strings"
+      assert(type(actions) == "table", action_list_error)
+      local count, last = 0, 0
+      for index, action in pairs(actions) do
+        assert(type(index) == "number" and index >= 1 and index % 1 == 0, action_list_error)
+        assert(non_empty_string(action), action_list_error)
+        count = count + 1
+        last = math.max(last, index)
+      end
+      assert(count == last, action_list_error)
+
+      local keys = preset.keys
+      local key_map_error = name
+        .. " needs a non-empty keys map from non-empty strings to non-empty strings"
+      assert(type(keys) == "table" and next(keys), key_map_error)
+      for key, target in pairs(keys) do
+        assert(non_empty_string(key) and non_empty_string(target), key_map_error)
+      end
+    end
+  end)
+
   it("has unique action names", function()
     local owners = {}
     for name, preset in pairs(PRESETS) do
@@ -75,12 +159,11 @@ describe("preset registry", function()
     end
   end)
 
-  it("has at least one default key per preset and no duplicate keys", function()
+  it("has unique canonical default keys", function()
     local owners = {}
     for name, preset in pairs(PRESETS) do
-      assert(next(preset.keys), "Missing default keys for " .. name)
       for key in pairs(preset.keys) do
-        assert_unique(owners, "default key", canonical_key(key), name)
+        assert_unique(owners, "default key", canonical_key(key, name), name)
       end
     end
   end)
@@ -99,10 +182,22 @@ describe("preset registry", function()
     end
   end)
 
-  it("lists each preset in the README table", function()
-    local documented = readme_presets()
-    for name in pairs(PRESETS) do
-      assert(documented[name], "Missing README table row for " .. name)
+  it("lists each preset's default keys and links to its heading in the README table", function()
+    local rows, headings = readme_presets()
+    for name, preset in pairs(PRESETS) do
+      local row = rows[name]
+      assert(row, "README table needs a row with a [`" .. name .. "`](#anchor) link")
+      local keys = {}
+      for key in pairs(preset.keys) do
+        keys[#keys + 1] = key
+      end
+      table.sort(keys)
+      local key_cell = "`" .. table.concat(keys, "`, `") .. "`"
+      assert(
+        row.key == key_cell,
+        "README table default keys for " .. name .. " must be " .. key_cell
+      )
+      assert(headings[row.anchor], "Missing README heading for " .. name .. " link #" .. row.anchor)
     end
   end)
 end)

@@ -45,6 +45,16 @@ for name, preset in pairs(PRESETS) do
       end)
     end
 
+    it("registers no action or binding on Windows", function()
+      local lib = require("rex_presets.lib.preset")
+      local original = lib.WINDOWS
+      lib.WINDOWS = true
+      module.setup()
+      lib.WINDOWS = original
+      assert.same({}, r.actions)
+      assert.same({}, r.bindings)
+    end)
+
     it("returns the module from setup", function()
       assert.equal(module, module.setup())
     end)

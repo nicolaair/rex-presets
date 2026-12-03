@@ -1,4 +1,6 @@
-For a new preset, follow [CONTRIBUTING.md](../CONTRIBUTING.md) and check each item before requesting review.
+For a new preset, follow [CONTRIBUTING.md](https://github.com/nicolaair/rex-presets/blob/main/CONTRIBUTING.md) and check each item before requesting review.
+
+Delete this checklist if your PR does not add a preset.
 
 - [ ] This PR adds one Lua preset. `setup(opts)` starts with the Windows guard and returns the module.
 - [ ] The action and default key are unique. A custom key works and `key = false` skips the binding.
