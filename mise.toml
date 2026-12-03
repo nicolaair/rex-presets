@@ -48,7 +48,9 @@ counts=$(lua -e '
   local actions, bindings = 0, 0
   for _, preset in pairs(require("spec.support.presets")) do
     actions = actions + #preset.actions
-    bindings = bindings + #preset.keys
+    for _ in pairs(preset.keys) do
+      bindings = bindings + 1
+    end
   end
   print(actions, bindings)
 ')

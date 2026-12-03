@@ -1,11 +1,6 @@
 local fake_rex = require("support.fake_rex")
 local PRESETS = require("support.presets")
 
-local BUILTIN_TARGETS = {
-  clear_screen = { ["cmd+l"] = "com.superlogical.terminal.clear" },
-  typography = { ["alt+shift+-"] = "com.superlogical.terminal.write" },
-}
-
 for name, preset in pairs(PRESETS) do
   describe(name, function()
     local r, module
@@ -28,26 +23,20 @@ for name, preset in pairs(PRESETS) do
 
     it("binds exactly the default keys to the expected actions", function()
       module.setup()
-      local keys = {}
-      local targets = BUILTIN_TARGETS[name] or {}
+      local bindings = {}
       for _, binding in ipairs(r.bindings) do
-        keys[#keys + 1] = binding.key
-        if targets[binding.key] then
-          assert.equal(targets[binding.key], binding.action)
-        else
-          assert.is_table(r.actions[binding.action])
-        end
+        assert.is_nil(bindings[binding.key], "Duplicate binding for " .. binding.key)
+        assert.is_string(binding.action)
+        bindings[binding.key] = binding.action
       end
-      local expected = { unpack(preset.keys) }
-      table.sort(expected)
-      table.sort(keys)
-      assert.same(expected, keys)
+      assert.same(preset.keys, bindings)
     end)
 
-    if #preset.actions == 1 and #preset.keys == 1 then
+    local default_key, default_action = next(preset.keys)
+    if #preset.actions == 1 and default_key and next(preset.keys, default_key) == nil then
       it("binds a custom key", function()
         module.setup({ key = "ctrl+x" })
-        assert.same({ { key = "ctrl+x", action = preset.actions[1] } }, r.bindings)
+        assert.same({ { key = "ctrl+x", action = default_action } }, r.bindings)
       end)
 
       it("skips binding when the key is false", function()

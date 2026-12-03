@@ -5,10 +5,10 @@ A preset is a Lua 5.1 module that registers zero or more own actions and binds o
 1. Add `rex_presets/<name>.lua`. Export `setup(opts)` on the module table. Start `setup` with `if preset.unsupported(LABEL) then return M end`, then register any own actions and the bindings and return the module. See [`tab_after_current.lua`](rex_presets/tab_after_current.lua) for an example and [AGENTS.md](AGENTS.md) for the full preset contract and code conventions.
 2. Choose unique names for any own actions and default keys that no other preset uses. Prefer keys that Rex leaves free. `tab_after_current` deliberately replaces Rex's built-in `cmd+t`. Single-key presets take `opts.key` and skip the binding when it is `false`. Multi-key presets take a table of keys and their values, where `false` drops a key.
 3. Use the feature name or “Presets” in strings shown in Rex. Put pure logic in `rex_presets/lib/`.
-4. Add `spec/<name>_spec.lua` using [the fake Rex runtime](spec/support/fake_rex.lua). Register the module name, its own action names and its default keys in [the shared preset list](spec/support/presets.lua).
+4. Add `spec/<name>_spec.lua` using [the fake Rex runtime](spec/support/fake_rex.lua). In [the shared preset registry](spec/support/presets.lua), list the preset's own action names in `actions` and map each default key to its target action in `keys`.
 5. Add a row to the preset table in [README.md](README.md) with the module name in backticks, default key and a short description. Link the name to a short README section that explains how to use the preset.
 6. Add a line under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md). Create the section above the latest release if needed.
 
-Run `mise install` and `mise run setup` once per clone. Run `mise run check` and, with `rex` and `jq` available, `mise run rex-check` before opening the pull request. `rex-check` checks the counts listed in `spec/support/presets.lua` and requires zero diagnostics.
+Run `mise install` and `mise run setup` once per clone. Run `mise run check` and, with `rex` and `jq` available, `mise run rex-check` before opening the pull request. `rex-check` checks the action and binding counts from `spec/support/presets.lua` and requires zero diagnostics.
 
 The maintainer tags releases.

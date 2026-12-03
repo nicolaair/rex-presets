@@ -20,14 +20,14 @@ This repository ships reusable Lua 5.1 presets for the Rex terminal multiplexer.
 - Use `lib/call.lua` for server API calls. Use `must` for required calls and `try` for optional data.
 - Keep `setup` non-throwing. Warn through `lib/preset.lua` on invalid options and use the defaults.
 - Keep `pcall` off any code path that reaches `rex.ui` so prompts can suspend the action.
-- Follow [CONTRIBUTING.md](CONTRIBUTING.md) to add a preset and list it in [spec/support/presets.lua](spec/support/presets.lua).
+- Follow [CONTRIBUTING.md](CONTRIBUTING.md) to add a preset. List its own actions and map each default key to its target action in [spec/support/presets.lua](spec/support/presets.lua).
 - Add a line to `CHANGELOG.md` for every user-visible change.
 
 ## Checks
 
 - Tools and tasks are in `mise.toml`. Once per clone: `mise install && mise run setup` (luacheck and busted go to `.luarocks/`).
 - `mise run check` runs the CI checks (StyLua, luacheck, actionlint, busted specs and release script tests). `mise run fmt` formats Lua.
-- `mise run rex-check` loads every preset into a scratch config and asserts the counts listed in `spec/support/presets.lua` and zero diagnostics. The check runs with the `rex` CLI and `jq` without a running Rex server.
+- `mise run rex-check` loads every preset into a scratch config and checks the action and binding counts from `spec/support/presets.lua` and zero diagnostics. The check runs with the `rex` CLI and `jq` without a running Rex server.
 
 ## Conventions
 

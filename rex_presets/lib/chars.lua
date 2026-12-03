@@ -16,7 +16,7 @@ function M.merge(defaults, overrides)
 
   for key, value in pairs(overrides) do
     if type(key) ~= "string" then
-      warnings[#warnings + 1] = "chars keys must be strings"
+      warnings[#warnings + 1] = string.format("chars keys must be strings; got %q", tostring(key))
     elseif value == false then
       merged[key] = nil
     elseif type(value) == "string" and value ~= "" then
@@ -25,6 +25,7 @@ function M.merge(defaults, overrides)
       warnings[#warnings + 1] = string.format("chars[%q] must be a non-empty string or false", key)
     end
   end
+  table.sort(warnings)
   return merged, warnings
 end
 

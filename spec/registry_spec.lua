@@ -14,21 +14,13 @@ local function canonical_key(key)
   return table.concat(parts, "+")
 end
 
-local function assert_unique(field, label, normalize)
-  local owners = {}
-  for name, preset in pairs(PRESETS) do
-    for _, value in ipairs(preset[field]) do
-      if normalize then
-        value = normalize(value)
-      end
-      local owner = owners[value]
-      assert(
-        not owner,
-        owner and string.format("Duplicate %s %q for %s and %s", label, value, owner, name)
-      )
-      owners[value] = name
-    end
-  end
+local function assert_unique(owners, label, value, name)
+  local owner = owners[value]
+  assert(
+    not owner,
+    owner and string.format("Duplicate %s %q for %s and %s", label, value, owner, name)
+  )
+  owners[value] = name
 end
 
 local function readme_presets()
@@ -75,14 +67,36 @@ describe("preset registry", function()
   end)
 
   it("has unique action names", function()
-    assert_unique("actions", "action name")
+    local owners = {}
+    for name, preset in pairs(PRESETS) do
+      for _, action in ipairs(preset.actions) do
+        assert_unique(owners, "action name", action, name)
+      end
+    end
   end)
 
   it("has at least one default key per preset and no duplicate keys", function()
+    local owners = {}
     for name, preset in pairs(PRESETS) do
-      assert(#preset.keys > 0, "Missing default keys for " .. name)
+      assert(next(preset.keys), "Missing default keys for " .. name)
+      for key in pairs(preset.keys) do
+        assert_unique(owners, "default key", canonical_key(key), name)
+      end
     end
-    assert_unique("keys", "default key", canonical_key)
+  end)
+
+  it("binds default keys to built-in actions or the preset's own actions", function()
+    for name, preset in pairs(PRESETS) do
+      local actions = {}
+      for _, action in ipairs(preset.actions) do
+        actions[action] = true
+      end
+      for key, target in pairs(preset.keys) do
+        local known = type(target) == "string"
+          and (actions[target] or target:match("^com%.superlogical%..+$"))
+        assert(known, string.format("Unknown action %s for %s in %s", tostring(target), key, name))
+      end
+    end
   end)
 
   it("lists each preset in the README table", function()

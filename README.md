@@ -92,7 +92,7 @@ require("rex_presets.typography").setup({ chars = { ["alt+-"] = "–", ["alt+;"]
 
 ## Other keys
 
-`cmd` is the same as `super`. To bind a second key, call `rex.bind` with the action name.
+`cmd` is the same as `super`. To bind a second key for a preset in the table above, pass the action it binds and any required arguments to `rex.bind`.
 
 ```lua
 rex.bind("ctrl+shift+t", "tab_new_after_current")
