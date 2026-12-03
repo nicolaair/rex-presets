@@ -16,7 +16,9 @@ Usage:
   rex-presets --help
 
 Options:
-  --config <path>  Default: ${XDG_CONFIG_HOME:-$HOME/.config}/rex/init.lua
+  --config <path>  Use this config path.
+                   Defaults to non-empty REX_CONFIG, then
+                   ${XDG_CONFIG_HOME:-$HOME/.config}/rex/init.lua.
   --no-reload      Skip rex config reload after editing.
 EOF
 }
@@ -119,7 +121,26 @@ case "$command" in
 esac
 [ -n "$requested" ] || fail "$command requires at least one preset or group"
 
-target=${config:-${XDG_CONFIG_HOME:-$HOME/.config}/rex/init.lua}
+home=${HOME:-}
+config=${config:-${REX_CONFIG:-}}
+if [ -z "$config" ]; then
+  config_home=${XDG_CONFIG_HOME:-}
+  if [ -z "$config_home" ]; then
+    [ -n "$home" ] || fail "HOME is unset; use --config or set REX_CONFIG"
+    config_home=${home%/}/.config
+  fi
+  config=${config_home%/}/rex/init.lua
+fi
+
+shown=$config
+if [ -n "$home" ]; then
+  home=${home%/}
+  case "$config" in
+    "$home"/*) shown="~${config#"$home"}" ;;
+  esac
+fi
+
+target=$config
 case "$target" in
   /*) ;;
   *) target=$PWD/$target ;;
@@ -177,6 +198,7 @@ first=
 last=
 if [ -e "$target" ]; then
   [ -f "$target" ] || fail "config is not a regular file: $target"
+  [ -w "$target" ] || fail "cannot write $target"
   block=$(find_block "$target") ||
     fail "cannot read the managed block in $target as a plain list of names; edit it by hand"
   # The parser emits only line numbers and identifiers.
@@ -191,19 +213,64 @@ else
 fi
 
 names=
+removed=
 if [ "$command" = add ]; then
   set -- "$@" $requested
 fi
 for name do
   if [ "$command" = remove ]; then
-    case " $requested " in *" $name "*) continue ;; esac
+    case " $requested " in
+      *" $name "*)
+        case " $removed " in
+          *" $name "*) ;;
+          *) removed="${removed:+$removed }$name" ;;
+        esac
+        continue
+        ;;
+    esac
   fi
   case " $names " in
     *" $name "*) ;;
     *) names="${names:+$names }$name" ;;
   esac
 done
-[ -n "$first" ] || [ -n "$names" ] || exit 0
+
+nothing_changed() {
+  printf 'Nothing changed in %s\n' "$shown"
+}
+
+if [ -z "$first" ] && [ -z "$names" ]; then
+  nothing_changed
+  exit 0
+fi
+
+if [ "$command" = remove ] && [ -z "$removed" ]; then
+  hint=$(printf '%s\n' "$catalog" | awk -v requested="$requested" -v enabled="$names" '
+    /^Presets:$/ { exit }
+    /^  / {
+      sub(/:$/, "", $1)
+      for (i = 2; i <= NF; i++) members[$1, $i] = 1
+    }
+    END {
+      requests = split(requested, wanted, " ")
+      groups = split(enabled, selected, " ")
+      for (i = 1; i <= requests; i++) {
+        for (j = 1; j <= groups; j++) {
+          if ((selected[j], wanted[i]) in members) {
+            printf "%s comes from group %s; remove the group, or set %s = false in setup by hand\n",
+              wanted[i], selected[j], wanted[i]
+            exit
+          }
+        }
+      }
+    }
+  ')
+  if [ -n "$hint" ]; then
+    nothing_changed
+    printf 'rex-presets: %s\n' "$hint" >&2
+    exit 0
+  fi
+fi
 
 write_block() {
   lua_root=$(printf '%s' "$package_root" | sed 's/[\\"]/\\&/g')
@@ -220,14 +287,13 @@ write_block() {
 
 dir=${target%/*}
 dir=${dir:-/}
-mkdir -p "$dir"
-tmp=$(mktemp "$dir/.rex-presets.XXXXXX")
+mkdir -p "$dir" 2>/dev/null || fail "cannot write $target"
+tmp=$(mktemp "$dir/.rex-presets.XXXXXX" 2>/dev/null) || fail "cannot write $target"
 trap 'rm -f "$tmp"' 0
 trap 'exit 1' HUP INT TERM
 
-if [ -f "$target" ]; then
-  cp -p "$target" "$tmp"
-fi
+# Check the open on its own so errexit still applies while rendering the config.
+{ command exec 3>"$tmp"; } 2>/dev/null || fail "cannot write $target"
 {
   if [ -n "$first" ]; then
     if [ "$first" -gt 1 ]; then
@@ -249,23 +315,37 @@ fi
   else
     write_block
   fi
-} > "$tmp"
-
-# Show the config path the way the user is likely to type it.
-case "$target" in
-  "$HOME"/*) shown="~${target#"$HOME"}" ;;
-  *) shown=$target ;;
-esac
+} >&3
+exec 3>&-
 
 if [ -f "$target" ] && cmp -s "$target" "$tmp"; then
-  printf 'Nothing changed in %s\n' "$shown"
+  nothing_changed
   exit 0
 fi
-mv -f "$tmp" "$target"
+
+if [ -f "$target" ]; then
+  case "$os" in
+    Darwin) mode=$(stat -f '%p' "$target") || fail "cannot read mode of $target" ;;
+    Linux) mode=$(stat -c '%a' "$target") || fail "cannot read mode of $target" ;;
+  esac
+  # BSD stat includes the file type in %p.
+  mode=$(printf '%04o' "$((0$mode & 07777))")
+else
+  mask=$(umask)
+  mode=$(printf '%03o' "$((0666 & ~mask))")
+fi
+chmod "$mode" "$tmp" 2>/dev/null || fail "cannot write $target"
+mv -f "$tmp" "$target" 2>/dev/null || fail "cannot write $target"
 
 case "$command" in
   add) printf 'Enabled %s in %s\n' "$requested" "$shown" ;;
-  remove) printf 'Removed %s from %s\n' "$requested" "$shown" ;;
+  remove)
+    if [ -n "$removed" ]; then
+      printf 'Removed %s from %s\n' "$removed" "$shown"
+    else
+      printf 'Updated the managed block in %s\n' "$shown"
+    fi
+    ;;
 esac
 
 if [ "$reload" = true ]; then

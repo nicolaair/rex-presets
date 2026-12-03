@@ -32,6 +32,8 @@ rex-presets add agents typography
 
 `rex-presets list` shows the available presets, groups, and default keys. Use `rex-presets remove` with the names you want to remove.
 
+Use `--config <path>` to select the config file. Without that option, the command uses a non-empty `REX_CONFIG` or defaults to `${XDG_CONFIG_HOME:-$HOME/.config}/rex/init.lua`. If a preset is enabled through a group, remove the group or set `name = false` by hand in the `setup` call.
+
 ### Manual setup
 
 Add these lines to the server's `init.lua` (usually `~/.config/rex/init.lua`). Use the clone's root or the `share/rex-presets` directory under the path printed by `brew --prefix rex-presets`.

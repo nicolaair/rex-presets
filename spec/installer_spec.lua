@@ -5,6 +5,7 @@ local marker =
   "-- rex-presets: begin (managed by `rex-presets add`; edit names here or rerun the command)"
 local closing = "-- rex-presets: end"
 local system_path = "/usr/bin:/bin"
+local shell = os.getenv("REX_PRESETS_TEST_SHELL")
 
 local function quote(value)
   return "'" .. value:gsub("'", "'\\''") .. "'"
@@ -34,19 +35,32 @@ local function read(path)
   return contents
 end
 
-describe("rex-presets CLI", function()
-  local home, config, env, root
+local function chmod(mode, path)
+  assert.equal(0, os.execute("chmod " .. mode .. " " .. quote(path)))
+end
 
-  local function invoke(args, command)
-    local argv = { "env", "-i" }
+local function mode(path)
+  local stat = output("uname -s") == "Darwin\n" and "stat -f '%Lp'" or "stat -c '%a'"
+  return output(stat .. " " .. quote(path)):match("^([0-7]+)\n$")
+end
+
+describe("rex-presets CLI", function()
+  local home, config, env, root, readonly_dir
+
+  local function invoke(args, command, stderr_path)
+    local argv = { "umask 022; env", "-i" }
     for key, value in pairs(env) do
       argv[#argv + 1] = quote(key .. "=" .. value)
+    end
+    if shell then
+      argv[#argv + 1] = quote(shell)
     end
     argv[#argv + 1] = quote(command or wrapper)
     for _, arg in ipairs(args) do
       argv[#argv + 1] = quote(arg)
     end
-    local result = output(table.concat(argv, " ") .. ' 2>&1; printf "exit=%s\\n" "$?"')
+    local stderr = stderr_path and (" 2>" .. quote(stderr_path)) or " 2>&1"
+    local result = output(table.concat(argv, " ") .. stderr .. '; printf "exit=%s\\n" "$?"')
     return result:match("^(.*)exit=(%d+)\n$")
   end
 
@@ -71,6 +85,7 @@ describe("rex-presets CLI", function()
   end
 
   before_each(function()
+    readonly_dir = nil
     home = os.tmpname()
     os.remove(home)
     mkdir(home)
@@ -81,6 +96,9 @@ describe("rex-presets CLI", function()
   end)
 
   after_each(function()
+    if readonly_dir then
+      chmod("u+w", readonly_dir)
+    end
     assert.equal(0, os.execute("rm -rf " .. quote(home)))
   end)
 
@@ -94,6 +112,44 @@ describe("rex-presets CLI", function()
     end
   )
 
+  it("fails on a read-only target without changing it or leaving a temporary file", function()
+    if output("id -u") == "0\n" then
+      pending("root can write through mode 0444")
+      return
+    end
+    local parent = config:match("^(.+)/")
+    mkdir(parent)
+    local contents = block({ "agents" })
+    write(config, contents)
+    chmod("0444", config)
+    assert.equal("rex-presets: cannot write " .. config .. "\n", edit({ "add", "editing" }, "1"))
+    assert.equal(contents, read(config))
+    assert.equal("444", mode(config))
+    assert.equal("", output("find " .. quote(parent) .. " -name '.rex-presets.*'"))
+  end)
+
+  it("fails in a read-only directory without creating the target or a temporary file", function()
+    if output("id -u") == "0\n" then
+      pending("root can write through mode 0555")
+      return
+    end
+    readonly_dir = config:match("^(.+)/")
+    mkdir(readonly_dir)
+    chmod("0555", readonly_dir)
+    assert.equal("rex-presets: cannot write " .. config .. "\n", edit({ "add", "agents" }, "1"))
+    assert.is_nil(io.open(config, "r"))
+    assert.equal("", output("find " .. quote(readonly_dir) .. " -name '.rex-presets.*'"))
+  end)
+
+  it("creates a 0644 config under umask 022 and keeps an existing 0640 mode", function()
+    edit({ "add", "agents" })
+    assert.equal("644", mode(config))
+    chmod("0640", config)
+    edit({ "add", "editing" })
+    assert.equal("640", mode(config))
+    assert.equal(block({ "agents", "editing" }), read(config))
+  end)
+
   it("removes names and drops the last block while preserving the surrounding bytes", function()
     edit({ "add", "agents", "typography" })
     local before, after = "-- heading\r\n\n", "-- no final newline\t"
@@ -102,6 +158,53 @@ describe("rex-presets CLI", function()
     assert.equal(before .. block({ "typography" }) .. after, read(config))
     edit({ "remove", "typography" })
     assert.equal(before .. after, read(config))
+  end)
+
+  it("reports no change for a missing config or a config without a managed block", function()
+    local message = "Nothing changed in ~/nested dir/rex/init.lua\n"
+    assert.equal(message, edit({ "remove", "agents" }))
+    assert.is_nil(io.open(config, "r"))
+    mkdir(config:match("^(.+)/"))
+    write(config, "-- user config\n")
+    assert.equal(message, edit({ "remove", "agents" }))
+    assert.equal("-- user config\n", read(config))
+  end)
+
+  it("reports only the preset or group names actually removed", function()
+    edit({ "add", "agents" })
+    assert.equal(
+      "Removed agents from ~/nested dir/rex/init.lua\n",
+      edit({
+        "remove",
+        "agents",
+        "typography",
+      })
+    )
+    assert.equal("", read(config))
+  end)
+
+  it("prints one group-member hint on stderr when no requested name was removed", function()
+    edit({ "add", "agents", "editing" })
+    local original = block({ "agents", "editing" }, "/old/root")
+    write(config, original)
+    local stderr_path = home .. "/stderr"
+    local result, code = invoke({
+      "remove",
+      "typography",
+      "attention_next",
+      "--config",
+      config,
+      "--no-reload",
+    }, nil, stderr_path)
+    assert.equal("0", code, result)
+    assert.equal("Nothing changed in ~/nested dir/rex/init.lua\n", result)
+    local hint = read(stderr_path)
+    assert.equal(
+      "rex-presets: typography comes from group editing; "
+        .. "remove the group, or set typography = false in setup by hand\n",
+      hint
+    )
+    assert.equal(original, read(config))
   end)
 
   it("round-trips an existing config with no final newline", function()
@@ -117,13 +220,16 @@ describe("rex-presets CLI", function()
   it("writes through a relative symlink and preserves it when the target is missing", function()
     local parent = config:match("^(.+)/")
     mkdir(parent)
-    local target = parent .. "/configs/local.lua"
-    assert.equal(0, os.execute("ln -s configs/local.lua " .. quote(config)))
-    edit({ "add", "agents" })
+    local target = home .. "/nested dir/configs/local.lua"
+    assert.equal(0, os.execute("ln -s ../configs/local.lua " .. quote(config)))
+    assert.equal("Enabled agents in ~/nested dir/rex/init.lua\n", edit({ "add", "agents" }))
     assert.equal(block({ "agents" }), read(target))
     edit({ "add", "editing" })
     assert.equal(block({ "agents", "editing" }), read(target))
-    assert.equal("configs/local.lua\n", output("readlink " .. quote(config)))
+    assert.equal("Removed editing from ~/nested dir/rex/init.lua\n", edit({ "remove", "editing" }))
+    assert.equal("Nothing changed in ~/nested dir/rex/init.lua\n", edit({ "add", "agents" }))
+    assert.equal(block({ "agents" }), read(target))
+    assert.equal("../configs/local.lua\n", output("readlink " .. quote(config)))
   end)
 
   it("refuses options, repeated begin markers, and a begin marker without an end", function()
@@ -201,6 +307,36 @@ describe("rex-presets CLI", function()
     assert.equal(block({ "agents" }), read(home .. "/.config/rex/init.lua"))
   end)
 
+  it("can edit an explicit config without HOME and fails when the default needs HOME", function()
+    env.HOME = nil
+    assert.equal("Enabled agents in " .. config .. "\n", edit({ "add", "agents" }))
+    assert.equal(block({ "agents" }), read(config))
+    local result, code = invoke({ "add", "editing", "--no-reload" })
+    assert.equal("1", code, result)
+    assert.equal("rex-presets: HOME is unset; use --config or set REX_CONFIG\n", result)
+    env.XDG_CONFIG_HOME = home .. "/xdg"
+    result, code = invoke({ "add", "editing", "--no-reload" })
+    assert.equal("0", code, result)
+    assert.equal(block({ "editing" }), read(env.XDG_CONFIG_HOME .. "/rex/init.lua"))
+  end)
+
+  it("uses REX_CONFIG before XDG_CONFIG_HOME and lets --config take precedence", function()
+    env.REX_CONFIG = home .. "/env.lua"
+    env.XDG_CONFIG_HOME = home .. "/xdg"
+    local result, code = invoke({ "add", "agents", "--no-reload" })
+    assert.equal("0", code, result)
+    assert.equal("Enabled agents in ~/env.lua\n", result)
+    assert.equal(block({ "agents" }), read(env.REX_CONFIG))
+    assert.is_nil(io.open(env.XDG_CONFIG_HOME .. "/rex/init.lua", "r"))
+    edit({ "add", "editing" })
+    assert.equal(block({ "editing" }), read(config))
+    assert.equal(block({ "agents" }), read(env.REX_CONFIG))
+    env.REX_CONFIG = ""
+    result, code = invoke({ "add", "editing", "--no-reload" })
+    assert.equal("0", code, result)
+    assert.equal(block({ "editing" }), read(env.XDG_CONFIG_HOME .. "/rex/init.lua"))
+  end)
+
   local function homebrew_install(with_opt)
     local brew = home .. "/Homebrew with spaces"
     local cellar = brew .. "/Cellar/rex-presets/0.1.0"
@@ -242,13 +378,18 @@ describe("rex-presets CLI", function()
 
   it("rewrites an existing Cellar path on both add and remove", function()
     local link, share, opt_share = homebrew_install(true)
-    local names = { "agents", "editing" }
+    local names = { "agents" }
     mkdir(config:match("^(.+)/"))
-    for _, args in ipairs({ { "add", "agents" }, { "remove", "typography" } }) do
-      write(config, block(names, share))
-      edit(args, "0", link)
-      assert.equal(block(names, opt_share), read(config))
-    end
+    write(config, block(names, share))
+    edit({ "add", "agents" }, "0", link)
+    assert.equal(block(names, opt_share), read(config))
+
+    write(config, block(names, share))
+    assert.equal(
+      "Updated the managed block in ~/nested dir/rex/init.lua\n",
+      edit({ "remove", "typography" }, "0", link)
+    )
+    assert.equal(block(names, opt_share), read(config))
   end)
 
   it("uses the repository root when run from a clone", function()
@@ -288,6 +429,7 @@ describe("rex-presets CLI", function()
     local result, code = invoke({ "--help" })
     assert.equal("0", code)
     assert.matches("rex-presets add", result, 1, true)
+    assert.matches("REX_CONFIG", result, 1, true)
     assert.matches("--no-reload", result, 1, true)
     assert.is_nil(io.open(config, "r"))
   end)
