@@ -4,6 +4,8 @@ Presets for [Rex](https://www.superlogical.com/rex) by Superlogical: actions and
 
 Rex is in beta. This repository has no Rex code; you need your own Rex install.
 
+![Installing rex-presets, then agent_worktree, tab_after_current and attention_next in Rex](docs/demo.gif)
+
 | Preset | Default key | What it does |
 | --- | --- | --- |
 | [`tab_after_current`](#new-tab-after-current) | `cmd+t` | Opens a shell tab after the current tab. |
