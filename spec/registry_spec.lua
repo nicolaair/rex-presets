@@ -1,4 +1,5 @@
 local lfs = require("lfs")
+local registry = require("rex_presets.lib.registry")
 local PRESETS = require("support.presets")
 
 local MODIFIERS =
@@ -105,6 +106,27 @@ describe("canonical_key", function()
 end)
 
 describe("preset registry", function()
+  it("lists each fixture preset exactly once", function()
+    local expected, names = {}, {}
+    for name in pairs(PRESETS) do
+      expected[name] = true
+    end
+    for _, name in ipairs(registry.names) do
+      assert.is_nil(names[name], "Duplicate registry name " .. name)
+      names[name] = true
+    end
+    assert.same(expected, names)
+  end)
+
+  it("uses distinct group names and only known preset members", function()
+    for group, members in pairs(registry.groups) do
+      assert.is_nil(PRESETS[group], "Group name clashes with preset " .. group)
+      for _, name in ipairs(members) do
+        assert.is_table(PRESETS[name], "Unknown member " .. name .. " in " .. group)
+      end
+    end
+  end)
+
   it("matches the top-level preset modules", function()
     local modules = {}
     for file in lfs.dir("rex_presets") do

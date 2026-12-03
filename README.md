@@ -21,17 +21,30 @@ Rex is in beta. This repository has no Rex code; you need your own Rex install.
 
 ## Install
 
-With Homebrew, run `brew install nicolaair/tap/rex-presets` (if asked, trust the tap with `brew trust --tap nicolaair/tap`). Copy the `package.path` line from `brew info rex-presets` into `init.lua`. From a clone, add `package.path = "/path/to/rex-presets/?.lua;" .. package.path` instead.
+### Homebrew
 
-Enable the presets you want in the server's `init.lua` (usually `~/.config/rex/init.lua`), then run `rex config reload`.
+```sh
+brew install nicolaair/tap/rex-presets
+rex-presets add agents typography
+```
+
+`rex-presets list` shows the available presets, groups, and default keys. Use `rex-presets remove` with the names you want to remove.
+
+### Manual setup
+
+Add these lines to the server's `init.lua` (usually `~/.config/rex/init.lua`). Use the clone's root or the `share/rex-presets` directory under the path printed by `brew --prefix rex-presets`.
 
 ```lua
-require("rex_presets.tab_after_current").setup()
-require("rex_presets.attention_next").setup()
-require("rex_presets.agent_worktree").setup()
-require("rex_presets.clear_screen").setup()
-require("rex_presets.typography").setup()
+package.path = "/path/to/rex-presets/?.lua;" .. package.path
+require("rex_presets").setup({ "agents", typography = { chars = { ["alt+-"] = "–" } }, tab_after_current = false })
 ```
+
+List group or preset names as strings. Use `name = { ... }` to pass preset options or `name = false` to exclude a preset from the selection. Run `rex config reload` after editing. Per-preset `require("rex_presets.<name>").setup()` lines still work.
+
+| Group | Presets |
+| --- | --- |
+| `agents` | `tab_after_current`, `attention_next`, `agent_worktree` |
+| `editing` | `clear_screen`, `typography` |
 
 Single-key presets take `key` (a key string, or `false` for no binding). `tab_after_current`, `attention_next` and `agent_worktree` take `select_delay` (seconds to wait before the app shows the tab, default `0.15`, `0` to skip).
 

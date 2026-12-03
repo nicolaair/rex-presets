@@ -1,0 +1,263 @@
+#!/bin/sh
+set -efu
+export LC_ALL=C
+
+fail() {
+  printf 'rex-presets: %s\n' "$1" >&2
+  exit 1
+}
+
+usage() {
+  cat <<'EOF'
+Usage:
+  rex-presets add <name|group>...
+  rex-presets remove <name|group>...
+  rex-presets list
+  rex-presets --help
+
+Options:
+  --config <path>  Default: ${XDG_CONFIG_HOME:-$HOME/.config}/rex/init.lua
+  --no-reload      Skip rex config reload after editing.
+EOF
+}
+
+os=$(uname -s)
+case "$os" in
+  Darwin|Linux) ;;
+  *) fail "unsupported on $os" ;;
+esac
+
+if [ "${1:-}" = --help ]; then
+  usage
+  exit 0
+fi
+
+self=$(readlink -f "$0")
+prefix=$(cd "${self%/*}/.." && pwd -P)
+root=$prefix
+package_root=$root
+if [ -f "$prefix/share/rex-presets/rex_presets.lua" ]; then
+  root=$prefix/share/rex-presets
+  package_root=$root
+  rack=${prefix%/*}
+  case "$rack" in
+    */Cellar/rex-presets)
+      opt=${rack%/Cellar/rex-presets}/opt/rex-presets
+      # Homebrew retargets this link on upgrade.
+      if [ -d "$opt" ]; then
+        package_root=$opt/share/rex-presets
+      fi
+      ;;
+  esac
+fi
+
+catalog=$(awk '
+  /^local presets = [{]$/ { section = "presets"; next }
+  /^local groups = [{]$/ { section = "groups"; next }
+  /^[}]$/ { section = "" }
+  section != "" {
+    gsub(/[{}",=]/, " ")
+    if (NF < 2) exit 1
+    row = "  " $1 ":"
+    for (i = 2; i <= NF; i++) row = row " " $i
+    if (section == "groups") groups = groups row "\n"
+    else presets = presets row "\n"
+  }
+  END {
+    if (presets == "") exit 1
+    printf "Groups:\n%sPresets:\n%s", groups, presets
+  }
+' "$root/rex_presets/lib/registry.lua") || fail "cannot read the preset registry"
+valid=$(printf '%s\n' "$catalog" | awk '/^  / { sub(/:$/, "", $1); printf "%s ", $1 }')
+
+unknown() {
+  printf 'rex-presets: unknown preset or group: %s\nValid names:\n%s\n' "$1" "$catalog" >&2
+  exit 1
+}
+
+config=
+reload=true
+command=
+requested=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --help) usage; exit 0 ;;
+    --config)
+      [ "$#" -gt 1 ] && [ -n "$2" ] || fail "--config requires a path"
+      config=$2
+      shift
+      ;;
+    --no-reload) reload=false ;;
+    --*) fail "unknown option: $1" ;;
+    *)
+      case "$command" in
+        '')
+          case "$1" in
+            add|remove|list) command=$1 ;;
+            *) fail "unknown command: $1 (see --help)" ;;
+          esac
+          ;;
+        list) fail "list takes no names" ;;
+        *)
+          case "$1" in
+            ''|*[!a-z_0-9]*) unknown "$1" ;;
+          esac
+          case " $valid" in
+            *" $1 "*) requested="${requested:+$requested }$1" ;;
+            *) unknown "$1" ;;
+          esac
+          ;;
+      esac
+      ;;
+  esac
+  shift
+done
+
+case "$command" in
+  '') usage >&2; exit 1 ;;
+  list) printf '%s\n' "$catalog"; exit 0 ;;
+esac
+[ -n "$requested" ] || fail "$command requires at least one preset or group"
+
+target=${config:-${XDG_CONFIG_HOME:-$HOME/.config}/rex/init.lua}
+case "$target" in
+  /*) ;;
+  *) target=$PWD/$target ;;
+esac
+
+# Follow the final symlink even when its destination or destination directory is missing.
+hops=0
+while [ -L "$target" ]; do
+  [ "$hops" -lt 40 ] || fail "too many symlinks for $target"
+  link=$(readlink "$target") || fail "cannot read symlink $target"
+  case "$link" in
+    /*) target=$link ;;
+    *) target=${target%/*}/$link ;;
+  esac
+  hops=$((hops + 1))
+done
+
+find_block() {
+  awk '
+    function parse_setup(line, word, list) {
+      if (!sub(/^[[:blank:]]*require[(]"rex_presets"[)][.]setup[(][[:blank:]]*[{]/, "", line) ||
+          !sub(/[}][[:blank:]]*[)][[:blank:]]*$/, "", line)) return 0
+      word = "(\"[a-z_][a-z_0-9]*\"|\047[a-z_][a-z_0-9]*\047)"
+      list = word "[[:blank:]]*(,[[:blank:]]*" word "[[:blank:]]*)*,?"
+      if (line !~ ("^[[:blank:]]*(" list ")?[[:blank:]]*$")) return 0
+      gsub(/[^a-z_0-9]+/, " ", line)
+      names = line
+      return 1
+    }
+
+    /^[[:blank:]]*-- rex-presets: begin([[:space:]]|$)/ {
+      if (first) invalid = 1
+      first = NR
+      next
+    }
+    /^[[:blank:]]*-- rex-presets: end[[:space:]]*$/ {
+      if (!first || last || NR != first + 3) invalid = 1
+      last = NR
+      next
+    }
+    first && NR == first + 1 {
+      if ($0 !~ /^package[.]path = ".*[?][.]lua;" [.][.] package[.]path$/) invalid = 1
+    }
+    first && NR == first + 2 {
+      if (!parse_setup($0)) invalid = 1
+    }
+    END {
+      if (invalid || (first && !last)) exit 1
+      if (first) print first, last, names
+    }
+  ' "$1"
+}
+
+first=
+last=
+if [ -e "$target" ]; then
+  [ -f "$target" ] || fail "config is not a regular file: $target"
+  block=$(find_block "$target") ||
+    fail "cannot read the managed block in $target as a plain list of names; edit it by hand"
+  # The parser emits only line numbers and identifiers.
+  set -- $block
+  if [ "$#" -ge 2 ]; then
+    first=$1
+    last=$2
+    shift 2
+  fi
+else
+  set --
+fi
+
+names=
+if [ "$command" = add ]; then
+  set -- "$@" $requested
+fi
+for name do
+  if [ "$command" = remove ]; then
+    case " $requested " in *" $name "*) continue ;; esac
+  fi
+  case " $names " in
+    *" $name "*) ;;
+    *) names="${names:+$names }$name" ;;
+  esac
+done
+[ -n "$first" ] || [ -n "$names" ] || exit 0
+
+write_block() {
+  lua_root=$(printf '%s' "$package_root" | sed 's/[\\"]/\\&/g')
+  printf '%s\n' '-- rex-presets: begin (managed by `rex-presets add`; edit names here or rerun the command)'
+  printf 'package.path = "%s/?.lua;" .. package.path\n' "$lua_root"
+  printf 'require("rex_presets").setup({ '
+  separator=
+  for name in $names; do
+    printf '%s"%s"' "$separator" "$name"
+    separator=', '
+  done
+  printf ' })\n%s\n' '-- rex-presets: end'
+}
+
+dir=${target%/*}
+dir=${dir:-/}
+mkdir -p "$dir"
+tmp=$(mktemp "$dir/.rex-presets.XXXXXX")
+trap 'rm -f "$tmp"' 0
+trap 'exit 1' HUP INT TERM
+
+if [ -f "$target" ]; then
+  cp -p "$target" "$tmp"
+fi
+{
+  if [ -n "$first" ]; then
+    if [ "$first" -gt 1 ]; then
+      head -n "$((first - 1))" "$target"
+    fi
+    if [ -n "$names" ]; then
+      write_block
+    fi
+    tail -n "+$((last + 1))" "$target"
+  elif [ -s "$target" ]; then
+    # Put the block first if appending would require changing the file's last line.
+    if [ "$(tail -c 1 "$target" && printf .)" = "$(printf '\n.')" ]; then
+      cat "$target"
+      write_block
+    else
+      write_block
+      cat "$target"
+    fi
+  else
+    write_block
+  fi
+} > "$tmp"
+
+if [ -f "$target" ] && cmp -s "$target" "$tmp"; then
+  exit 0
+fi
+mv -f "$tmp" "$target"
+
+if [ "$reload" = true ]; then
+  if ! command -v rex >/dev/null 2>&1 || ! rex config reload >/dev/null 2>&1; then
+    printf '%s\n' 'rex-presets: run rex config reload later' >&2
+  fi
+fi

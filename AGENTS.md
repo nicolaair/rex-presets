@@ -6,7 +6,7 @@ This repository ships reusable Lua 5.1 presets for the Rex terminal multiplexer.
 
 - `rex_presets/` contains the preset modules.
 - `rex_presets/scripts/` contains the tracker script.
-- `bin/` contains the tracker wrapper.
+- `bin/` contains the preset installer and tracker wrapper.
 - `scripts/` contains the release scripts.
 - `spec/` contains busted specs. Shared fakes live in `spec/support/`.
 - `.github/workflows/` runs `mise run check` and updates the Homebrew tap for release tags.
