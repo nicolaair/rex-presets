@@ -13,6 +13,7 @@ Rex is in beta. This repository has no Rex code; you need your own Rex install.
 | [`agent_worktree`](#agent-in-a-git-worktree) | `alt+cmd+g` | Starts an agent in a Git worktree. |
 | [`clear_screen`](#clear-screen) | `cmd+l` | Clears the screen and scrollback of the focused pane. |
 | [`typography`](#typography) | `alt+shift+-` | Types characters that Option-as-Alt swallows, “—” by default. |
+| [`tab_refresh`](#tab-refresh) | `alt+cmd+r` | Redraws Rex for Mac when it shows the previous tab's content. |
 
 ## Requirements
 
@@ -106,6 +107,12 @@ A new branch starts from the current HEAD when no local or remote branch matches
 ```lua
 require("rex_presets.typography").setup({ chars = { ["alt+-"] = "–", ["alt+;"] = "…" } })
 ```
+
+## Tab refresh
+
+After a tab switch, Rex for Mac 1.0.2 sometimes keeps showing the previous tab's content until the new tab prints something. `tab_refresh` makes the app redraw: it makes the main window one point taller and puts the height back. `alt+cmd+r` does this on demand. With [the tracker](#unseen-first-the-tracker) running, it also happens 0.3 seconds after each tab switch, by click or by key. The preset belongs to no group; enable it by name.
+
+The Rex server must run on the same Mac as the app, and Rex needs access in System Settings → Privacy & Security → Accessibility. The preset leaves a full-screen window alone.
 
 ## Other keys
 

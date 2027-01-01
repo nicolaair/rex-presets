@@ -22,6 +22,7 @@ function M.new()
     prompts = {},
     handlers = {},
     timers = {},
+    invoked = {},
   }
   local call_handlers = {}
   local exec_handler
@@ -139,6 +140,10 @@ function M.new()
       table.insert(r.logs, { level = level, msg = msg })
     end,
     call = call,
+    invoke = function(name, args)
+      table.insert(r.invoked, { name = name, args = args })
+      return nil, r.invoke_error
+    end,
     session = setmetatable({}, {
       __index = function(_, name)
         return function(params)

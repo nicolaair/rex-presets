@@ -100,6 +100,41 @@ describe("attention tracker script", function()
     assert.is_true(read_state().entries["b2#fresh"].seen)
   end)
 
+  it("refreshes each session once after a run of tab switches", function()
+    dofile(script)
+    r:emit("active_window_changed", ctx, { window_id = "w2" })
+    r:emit("active_window_changed", ctx, { window_id = "w1" })
+    r:emit("active_window_changed", { session_id = "s2" }, { window_id = "w9" })
+    assert.same({}, r.invoked)
+    r:tick()
+    assert.same({
+      { name = "tab_refresh", args = { session_id = "s1" } },
+      { name = "tab_refresh", args = { session_id = "s2" } },
+    }, r.invoked)
+    r:tick()
+    assert.equal(2, #r.invoked)
+  end)
+
+  it("stays silent without the tab_refresh preset and logs a repeated failure once", function()
+    dofile(script)
+    local function switch_tab()
+      r:emit("active_window_changed", ctx, { window_id = "w2" })
+      r:tick()
+    end
+    r.invoke_error = 'the configuration file defines no action "tab_refresh"'
+    switch_tab()
+    assert.same({}, r.logs)
+    r.invoke_error = "tab_refresh: cannot resize the window: busy"
+    switch_tab()
+    switch_tab()
+    assert.same({
+      {
+        level = "warn",
+        msg = "attention_tracker: tab_refresh: cannot resize the window: busy",
+      },
+    }, r.logs)
+  end)
+
   it("uses empty window information when a view fails", function()
     dofile(script)
     r:handle("session.view", function()

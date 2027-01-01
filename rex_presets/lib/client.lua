@@ -23,4 +23,21 @@ function M.show_window(session_id, window_id, delay)
   return queued
 end
 
+-- The app also holds a second connection without `info`; count only the one that names itself.
+function M.mac_apps(list, session_id)
+  local ids = {}
+  for _, item in ipairs(list.clients or {}) do
+    local info = item.info or {}
+    if info.kind == "app" and info.platform == "macos" and item.connection_state == "connected" then
+      for _, attached in ipairs(item.session_ids or {}) do
+        if attached == session_id then
+          ids[#ids + 1] = item.client_id
+          break
+        end
+      end
+    end
+  end
+  return ids
+end
+
 return M
