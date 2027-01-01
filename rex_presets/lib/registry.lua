@@ -7,6 +7,7 @@ local presets = {
   { "agent_worktree", "alt+cmd+g" },
   { "clear_screen", "cmd+l" },
   { "typography", "alt+shift+-" },
+  { "tab_refresh", "alt+cmd+r" },
 }
 
 local groups = {

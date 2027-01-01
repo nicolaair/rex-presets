@@ -7,4 +7,5 @@ return {
   agent_worktree = { actions = { "agent_worktree" }, keys = { ["alt+cmd+g"] = "agent_worktree" } },
   clear_screen = { actions = {}, keys = { ["cmd+l"] = "com.superlogical.terminal.clear" } },
   typography = { actions = {}, keys = { ["alt+shift+-"] = "com.superlogical.terminal.write" } },
+  tab_refresh = { actions = { "tab_refresh" }, keys = { ["alt+cmd+r"] = "tab_refresh" } },
 }

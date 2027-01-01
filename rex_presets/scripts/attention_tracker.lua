@@ -1,6 +1,6 @@
 -- A tab switch marks its panes seen and identifies the session most likely on screen. New
 -- reports in that session's active tab start seen. See "Unseen first: the attention tracker"
--- in the README.
+-- in the README. A tab switch also runs the `tab_refresh` preset if the config enables it.
 local root = rex.args.root
 if not root then
   error("attention_tracker: pass root=<directory that holds rex_presets/>", 0)
@@ -78,6 +78,33 @@ rex.on("session_destroyed", function(ctx)
   publish_if_changed(tracker.on_session_destroyed(st, ctx.session_id))
 end)
 
+-- Wait for the app to show the new tab, and refresh once when the user flips through several.
+local REFRESH_DELAY = 0.3
+local refreshes = {}
+local last_refresh_error
+
+local function refresh_tab(session_id)
+  if not session_id then
+    return
+  end
+  if refreshes[session_id] then
+    refreshes[session_id]:cancel()
+  end
+  refreshes[session_id] = rex.after(REFRESH_DELAY, function()
+    refreshes[session_id] = nil
+    -- An action without a return value also yields nil, so only the message tells a failure.
+    local _, err = rex.invoke("tab_refresh", { session_id = session_id })
+    err = err and tostring(err)
+    if err and err:find("defines no action", 1, true) then
+      err = nil
+    end
+    if err and err ~= last_refresh_error then
+      rex.log("warn", "attention_tracker: " .. err)
+    end
+    last_refresh_error = err
+  end)
+end
+
 rex.on("active_window_changed", function(ctx, ev)
   local payload = ev.payload or {}
   local window_id = ev.window_id or payload.window_id
@@ -85,6 +112,7 @@ rex.on("active_window_changed", function(ctx, ev)
   publish_if_changed(
     tracker.on_active_window(st, ctx.session_id, status.blocks_in(view, window_id))
   )
+  refresh_tab(ctx.session_id)
 end)
 
 rex.every(30, function()
